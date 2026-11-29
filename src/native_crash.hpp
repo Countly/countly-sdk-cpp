@@ -95,6 +95,7 @@ private:
   void *handle = nullptr;
 #else
   int descriptor = -1;
+  // cppcheck-suppress unusedStructMember ; claim() sets it and remove() reads it, both in native_crash.cpp
   std::string claimedPath;
 #endif
 };
