@@ -332,7 +332,7 @@ void CrashModule::setNativeContextEnabled(bool enabled) {
   }
 }
 
-void CrashModule::recordNativeCrash(std::string dump) {
+void CrashModule::recordNativeCrash(std::string dump, std::chrono::system_clock::time_point crashTime) {
   impl->_logger->log(LogLevel::INFO, "[Countly] [CrashModule] recordNativeCrash, size = [" + std::to_string(dump.size()) + "] bytes");
   if (!impl->isInitialized("recordNativeCrash")) {
     return;
@@ -394,7 +394,7 @@ void CrashModule::recordNativeCrash(std::string dump) {
   data["crash"] = report.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
   report = nullptr;
   std::lock_guard<std::mutex> lk(*impl->_mutex);
-  impl->_requestModule->addRequestToQueue(data);
+  impl->_requestModule->addRequestToQueue(data, crashTime);
 }
 
 } // namespace cly

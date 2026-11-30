@@ -1,6 +1,7 @@
 #ifndef COUNTLY_NATIVE_CRASH_HPP_
 #define COUNTLY_NATIVE_CRASH_HPP_
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -10,8 +11,9 @@ namespace cly {
 namespace native_crash {
 
 /**
- * The largest dump the SDK sends, in bytes. Base64 and URL encoding make the request about 1.42 times larger, and the
- * server refuses POST fields over 20 MB, so a larger dump would block the request queue.
+ * The largest dump the SDK sends, in bytes. A larger file is usually a full memory dump, not a minidump. Base64 and URL
+ * encoding make the request about 1.42 times larger, and a request that a proxy in front of the server refuses for its
+ * size would block the request queue.
  */
 constexpr unsigned long long MAX_DUMP_BYTES = 10ULL * 1024 * 1024;
 
@@ -104,6 +106,19 @@ private:
  * Encodes bytes as Base64 with the standard alphabet and padding.
  */
 std::string base64Encode(const std::string &bytes);
+
+/**
+ * Overwrites with zero bytes the command line and the environment that a Linux minidump holds in streams of their own,
+ * because they can carry secrets such as tokens and passwords. The size of the dump and every other byte stay as they
+ * are. Bytes that are no minidump stay as they are.
+ */
+void removeProcessDetails(std::string &dump);
+
+/**
+ * The time of the crash that the minidump's header holds, or 'now' when the header holds no time or one later than
+ * 'now'.
+ */
+std::chrono::system_clock::time_point crashTime(const std::string &dump, std::chrono::system_clock::time_point now);
 
 /**
  * The largest payload a context block holds, in bytes.

@@ -53,10 +53,79 @@ bool onDumpWritten(const wchar_t *, const wchar_t *, void *, EXCEPTION_POINTERS 
   return false;
 }
 
+#if defined(_M_X64) || defined(__x86_64__)
+// The C and C++ runtime libraries of the process, looked up at install: their abort(), raise() and parameter check
+// frames lie between the SDK's handler and the frame that caused the crash
+HMODULE runtime_modules[9] = {};
+
+/**
+ * Looks up the C and C++ runtime libraries that the process has loaded, for skipHandlerFrames().
+ */
+void findRuntimeModules() {
+  static const wchar_t *const names[] = {L"ucrtbase.dll", L"ucrtbased.dll", L"vcruntime140.dll", L"vcruntime140_1.dll", L"vcruntime140d.dll", L"vcruntime140_1d.dll", L"msvcrt.dll", L"libstdc++-6.dll", L"libgcc_s_seh-1.dll"};
+  for (size_t index = 0; index < sizeof(names) / sizeof(names[0]); index++) {
+    runtime_modules[index] = GetModuleHandleW(names[index]);
+  }
+}
+
+/**
+ * Whether the code address lies in one of the C and C++ runtime libraries.
+ */
+bool isInRuntime(DWORD64 address) {
+  PVOID base = nullptr;
+  if (RtlPcToFileHeader(reinterpret_cast<PVOID>(address), &base) == nullptr) {
+    return false;
+  }
+  for (HMODULE module : runtime_modules) {
+    if (module != nullptr && reinterpret_cast<PVOID>(module) == base) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Moves the context that writeDumpForCode() captured to the frame that made the C runtime call the SDK's handler: past
+ * writeDumpForCode() and the handler that called it, then past the frames of the C and C++ runtime libraries. The dump
+ * of an abort(), a pure virtual call or an invalid parameter then starts at the frame that caused it, so that the server
+ * names and groups the crash by that frame and not by the SDK's handler. The context stays as it was when the walk ends
+ * without such a frame.
+ */
+void skipHandlerFrames(CONTEXT &context) {
+  CONTEXT frame = context;
+  for (int depth = 0; depth < 64; depth++) {
+    if (depth >= 2 && !isInRuntime(frame.Rip)) {
+      context = frame;
+      return;
+    }
+    DWORD64 imageBase = 0;
+    PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(frame.Rip, &imageBase, nullptr);
+    if (function == nullptr) {
+      // a leaf function has no unwind data, and its return address is at the top of the stack
+      frame.Rip = *reinterpret_cast<const DWORD64 *>(frame.Rsp);
+      frame.Rsp += 8;
+    } else {
+      PVOID handlerData = nullptr;
+      DWORD64 establisherFrame = 0;
+      RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, frame.Rip, function, &frame, &handlerData, &establisherFrame, nullptr);
+    }
+    if (frame.Rip == 0) {
+      return;
+    }
+  }
+}
+#endif
+
 /**
  * Writes a dump of the calling thread with an exception record of the given code, unless this crash already has a dump.
- * The record lets the server's minidump_stackwalk mark the crashed thread.
+ * The record lets the server's minidump_stackwalk mark the crashed thread. It is never inlined, so that its frame and
+ * the handler's frame are the two that skipHandlerFrames() leaves out.
  */
+#ifdef _MSC_VER
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
 void writeDumpForCode(DWORD code) {
   google_breakpad::ExceptionHandler *current = active_handler.load();
   if (current == nullptr || !enabled.load() || dump_written.load()) {
@@ -65,6 +134,9 @@ void writeDumpForCode(DWORD code) {
   EXCEPTION_RECORD record = {};
   CONTEXT context = {};
   RtlCaptureContext(&context);
+#if defined(_M_X64) || defined(__x86_64__)
+  skipHandlerFrames(context);
+#endif
   record.ExceptionCode = code;
 #if defined(_M_X64) || defined(__x86_64__)
   record.ExceptionAddress = reinterpret_cast<PVOID>(context.Rip);
@@ -79,7 +151,8 @@ void writeDumpForCode(DWORD code) {
 
 /**
  * Writes a dump for abort(), which ends the process without an exception that Breakpad would see, then calls the
- * SIGABRT handler that was installed before. A pure virtual call also arrives here, through abort().
+ * SIGABRT handler that was installed before. A pure virtual call also arrives here, through abort(). With MinGW, it
+ * then ends the process with abort()'s exit code 3.
  */
 void onAbort(int signal_number) {
   // STATUS_FATAL_APP_EXIT, the code Windows reports for abort()
@@ -88,6 +161,10 @@ void onAbort(int signal_number) {
   if (previous != SIG_DFL && previous != SIG_IGN && previous != SIG_ERR && previous != nullptr) {
     previous(signal_number);
   }
+#ifndef _MSC_VER
+  // after this handler, MinGW's abort() exits through the detach code of every loaded library, which can hang
+  TerminateProcess(GetCurrentProcess(), 3);
+#endif
 }
 
 #ifdef _MSC_VER
@@ -152,7 +229,11 @@ bool install(const std::string &absoluteDirectory, void *appMemory, size_t appMe
     // installs only its exception filter and handles those two cases itself
     handler = new google_breakpad::ExceptionHandler(widen(absoluteDirectory), shouldWriteDump, onDumpWritten, nullptr, google_breakpad::ExceptionHandler::HANDLER_EXCEPTION);
 #else
-    handler = new google_breakpad::ExceptionHandler(google_breakpad::MinidumpDescriptor(absoluteDirectory), shouldWriteDump, onDumpWritten, nullptr, true, -1);
+    google_breakpad::MinidumpDescriptor descriptor(absoluteDirectory);
+    // values on the thread stacks that are no pointers, such as the environment strings at the top of the main thread's
+    // stack, are replaced in the dump
+    descriptor.set_sanitize_stacks(true);
+    handler = new google_breakpad::ExceptionHandler(descriptor, shouldWriteDump, onDumpWritten, nullptr, true, -1);
 #endif
     handler->RegisterAppMemory(appMemory, appMemorySize);
     handler_directory = absoluteDirectory;
@@ -164,6 +245,9 @@ bool install(const std::string &absoluteDirectory, void *appMemory, size_t appMe
     previous_parameter_handler = _set_invalid_parameter_handler(onInvalidParameter);
 #endif
   }
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+  findRuntimeModules();
+#endif
   enabled.store(true);
   return true;
 }

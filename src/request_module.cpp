@@ -369,7 +369,9 @@ void RequestModule::limitSendTime() {
 #endif
 }
 
-void RequestModule::addRequestToQueue(const std::map<std::string, std::string> &data) {
+void RequestModule::addRequestToQueue(const std::map<std::string, std::string> &data) { addRequestToQueue(data, std::chrono::system_clock::now()); }
+
+void RequestModule::addRequestToQueue(const std::map<std::string, std::string> &data, std::chrono::system_clock::time_point when) {
   std::shared_ptr<ConfigurationProvider> config = _configProvider.lock();
   if (!config) {
     impl->_logger->log(LogLevel::WARNING, "[Countly] [RequestModule] addRequestToQueue: ConfigurationProvider unavailable. Not adding request.");
@@ -407,7 +409,7 @@ void RequestModule::addRequestToQueue(const std::map<std::string, std::string> &
     }
   }
 
-  const std::string request = impl->_requestBuilder->buildRequest(data);
+  const std::string request = impl->_requestBuilder->buildRequest(data, when);
   impl->_storageModule->RQInsertAtEnd(request);
 }
 

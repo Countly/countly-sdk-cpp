@@ -46,11 +46,12 @@ std::string RequestBuilder::encodeURL(const std::string &data) {
   return encoded;
 }
 
-std::string RequestBuilder::buildRequest(const std::map<std::string, std::string> &data) {
-  const std::chrono::system_clock::time_point now = std::chrono::system_clock::now();
-  const auto timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch());
+std::string RequestBuilder::buildRequest(const std::map<std::string, std::string> &data) { return buildRequest(data, std::chrono::system_clock::now()); }
 
-  std::time_t time = std::chrono::system_clock::to_time_t(now);
+std::string RequestBuilder::buildRequest(const std::map<std::string, std::string> &data, std::chrono::system_clock::time_point when) {
+  const auto timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(when.time_since_epoch());
+
+  std::time_t time = std::chrono::system_clock::to_time_t(when);
   // Not std::localtime/std::gmtime: they share one process-wide std::tm, so a
   // concurrent request build (each instance has its own update loop) can leave
   // local_tm holding GMT fields and silently corrupt tz/dow/hour.

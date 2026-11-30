@@ -341,6 +341,7 @@ cly::RequestBuilder class public
 cly::RequestBuilder::RequestBuilder constructor void (std::shared_ptr<CountlyConfiguration>, std::shared_ptr<LoggerModule>) public
 cly::RequestBuilder::buildFetchRequest method std::string (const std::map<std::string, std::string> &) public
 cly::RequestBuilder::buildRequest method std::string (const std::map<std::string, std::string> &) public
+cly::RequestBuilder::buildRequest method std::string (const std::map<std::string, std::string> &, std::chrono::system_clock::time_point) public
 cly::RequestBuilder::encodeURL method std::string (const std::string &) static public
 cly::RequestBuilder::serializeData method std::string (const std::map<std::string, std::string> &) static public
 cly::RequestBuilder::~RequestBuilder destructor void () public
@@ -348,6 +349,7 @@ cly::RequestModule class public
 cly::RequestModule::RQSize method long long () public
 cly::RequestModule::RequestModule constructor void (std::shared_ptr<CountlyConfiguration>, std::shared_ptr<LoggerModule>, std::shared_ptr<RequestBuilder>, std::shared_ptr<StorageModuleBase>) public
 cly::RequestModule::addRequestToQueue method void (const std::map<std::string, std::string> &) public
+cly::RequestModule::addRequestToQueue method void (const std::map<std::string, std::string> &, std::chrono::system_clock::time_point) public
 cly::RequestModule::clearRequestQueue method void () public
 cly::RequestModule::initGlobalNetworking method void () static public
 cly::RequestModule::limitSendTime method void () public

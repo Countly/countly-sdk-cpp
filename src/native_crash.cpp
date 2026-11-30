@@ -421,6 +421,65 @@ bool DumpClaim::remove() {
 }
 #endif
 
+namespace {
+// The minidump stream types that hold the command line and the environment of a Linux process
+constexpr std::uint32_t LINUX_COMMAND_LINE_STREAM = 0x47670006;
+constexpr std::uint32_t LINUX_ENVIRONMENT_STREAM = 0x47670007;
+constexpr std::uint64_t MINIDUMP_HEADER_SIZE = 32;
+constexpr std::uint64_t MINIDUMP_STREAM_COUNT_OFFSET = 8;
+constexpr std::uint64_t MINIDUMP_DIRECTORY_OFFSET = 12;
+constexpr std::uint64_t MINIDUMP_TIME_OFFSET = 20;
+constexpr std::uint64_t MINIDUMP_DIRECTORY_ENTRY_SIZE = 12;
+
+/**
+ * Reads the little-endian 32-bit number at 'offset' into 'value'. Returns false when the bytes are not all in 'data'.
+ */
+bool readUInt32(const std::string &data, std::uint64_t offset, std::uint32_t &value) {
+  if (offset + 4 > data.size()) {
+    return false;
+  }
+  value = 0;
+  for (std::uint64_t index = 4; index > 0; index--) {
+    value = (value << 8) | static_cast<unsigned char>(data[static_cast<size_t>(offset + index - 1)]);
+  }
+  return true;
+}
+
+/**
+ * Whether the data starts with a whole minidump header and its signature.
+ */
+bool isMinidump(const std::string &data) { return data.size() >= MINIDUMP_HEADER_SIZE && data.compare(0, 4, "MDMP") == 0; }
+} // namespace
+
+void removeProcessDetails(std::string &dump) {
+  std::uint32_t count = 0;
+  std::uint32_t directory = 0;
+  if (!isMinidump(dump) || !readUInt32(dump, MINIDUMP_STREAM_COUNT_OFFSET, count) || !readUInt32(dump, MINIDUMP_DIRECTORY_OFFSET, directory)) {
+    return;
+  }
+  for (std::uint64_t index = 0; index < count; index++) {
+    const std::uint64_t entry = directory + index * MINIDUMP_DIRECTORY_ENTRY_SIZE;
+    std::uint32_t type = 0;
+    std::uint32_t size = 0;
+    std::uint32_t location = 0;
+    if (!readUInt32(dump, entry, type) || !readUInt32(dump, entry + 4, size) || !readUInt32(dump, entry + 8, location)) {
+      return;
+    }
+    if ((type == LINUX_COMMAND_LINE_STREAM || type == LINUX_ENVIRONMENT_STREAM) && static_cast<std::uint64_t>(location) + size <= dump.size()) {
+      dump.replace(location, size, size, '\0');
+    }
+  }
+}
+
+std::chrono::system_clock::time_point crashTime(const std::string &dump, std::chrono::system_clock::time_point now) {
+  std::uint32_t seconds = 0;
+  if (!isMinidump(dump) || !readUInt32(dump, MINIDUMP_TIME_OFFSET, seconds) || seconds == 0) {
+    return now;
+  }
+  const std::chrono::system_clock::time_point time(std::chrono::seconds{seconds});
+  return time > now ? now : time;
+}
+
 std::string base64Encode(const std::string &bytes) {
   static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   std::string encoded;

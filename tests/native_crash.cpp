@@ -1,8 +1,14 @@
+#include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <fstream>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -91,12 +97,48 @@ bool linkExists(const std::string &path) {
 }
 
 /**
- * Bytes that look like a minidump: the signature, then binary data with line breaks and zero bytes.
+ * Bytes that look like a minidump: the signature and a header without streams and without a crash time, then binary
+ * data with line breaks and zero bytes.
  */
 std::string fakeDump(size_t size) {
   std::string dump("MDMP\x93\xa7\x00\x00", 8);
+  dump.append(24, '\0');
   for (size_t index = dump.size(); index < size; index++) {
     dump.push_back(static_cast<char>((index * 31) % 256));
+  }
+  dump.resize(size);
+  return dump;
+}
+
+/**
+ * Appends a 32-bit number in little-endian byte order, the byte order of a minidump.
+ */
+void appendUInt32(std::string &bytes, uint32_t value) {
+  for (int shift = 0; shift < 32; shift += 8) {
+    bytes.push_back(static_cast<char>((value >> shift) & 0xFF));
+  }
+}
+
+/**
+ * A minidump with the given crash time in seconds in its header and the given streams, each a stream type and its data.
+ */
+std::string minidump(uint32_t crashSeconds, const std::vector<std::pair<uint32_t, std::string>> &streams) {
+  std::string dump("MDMP\x93\xa7\x00\x00", 8);
+  appendUInt32(dump, static_cast<uint32_t>(streams.size()));
+  appendUInt32(dump, 32);
+  appendUInt32(dump, 0);
+  appendUInt32(dump, crashSeconds);
+  appendUInt32(dump, 0);
+  appendUInt32(dump, 0);
+  uint32_t location = static_cast<uint32_t>(32 + 12 * streams.size());
+  for (const std::pair<uint32_t, std::string> &stream : streams) {
+    appendUInt32(dump, stream.first);
+    appendUInt32(dump, static_cast<uint32_t>(stream.second.size()));
+    appendUInt32(dump, location);
+    location += static_cast<uint32_t>(stream.second.size());
+  }
+  for (const std::pair<uint32_t, std::string> &stream : streams) {
+    dump += stream.second;
   }
   return dump;
 }
@@ -158,6 +200,26 @@ std::vector<json> sentCrashes(Countly &countly) {
   }
   return crashes;
 }
+
+/**
+ * The parameters of every crash request that the SDK sent.
+ */
+std::vector<std::map<std::string, std::string>> sentCrashRequests(Countly &countly) {
+  countly.processRQDebug();
+  std::vector<std::map<std::string, std::string>> requests;
+  for (size_t index = 0; index < http_call_queue.size(); index++) {
+    HTTPCall call = http_call_queue.at(index);
+    if (call.data.count("crash")) {
+      requests.push_back(call.data);
+    }
+  }
+  return requests;
+}
+
+/**
+ * The current time in milliseconds since the epoch, the unit of the "timestamp" parameter.
+ */
+long long nowMilliseconds() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 
 std::string dumpWithContext(const json &context) {
   const std::string block = native_crash::encodeContextBlock(context.dump());
@@ -291,6 +353,54 @@ TEST_CASE("A dump of exactly 10 MB is sent") {
   writeFile(pathInDumpDirectory("limit.dmp"), fakeDump(static_cast<size_t>(native_crash::MAX_DUMP_BYTES)));
   startNativeCrashes(countly);
   CHECK(sentCrashes(countly).size() == 1);
+}
+
+TEST_CASE("The process environment and command line of a Linux dump are overwritten before it is sent, and every other byte stays") {
+  Countly &countly = prepareDefaultInstance();
+  const std::string cpuInfo = "processor\t: 0\n";
+  const std::string commandLine = std::string("./app") + '\0' + "--token=secret-of-the-command-line" + '\0';
+  const std::string environment = std::string("API_TOKEN=secret-of-the-environment") + '\0' + "PATH=/usr/bin" + '\0';
+  // the stream types of the Linux CPU information, command line and environment in a minidump
+  writeFile(pathInDumpDirectory("linux.dmp"), minidump(0, {{0x47670003, cpuInfo}, {0x47670006, commandLine}, {0x47670007, environment}}));
+  startNativeCrashes(countly);
+
+  std::vector<json> crashes = sentCrashes(countly);
+  REQUIRE(crashes.size() == 1);
+  const std::string sent = base64Decode(crashes[0]["_error"].get<std::string>());
+  CHECK(sent == minidump(0, {{0x47670003, cpuInfo}, {0x47670006, std::string(commandLine.size(), '\0')}, {0x47670007, std::string(environment.size(), '\0')}}));
+  CHECK(sent.find("secret-of-the") == std::string::npos);
+}
+
+TEST_CASE("A native crash is sent with the time of the crash that the dump's header holds") {
+  SUBCASE("a dump with a crash time") {
+    Countly &countly = prepareDefaultInstance();
+    writeFile(pathInDumpDirectory("dated.dmp"), minidump(1700000000, {}));
+    startNativeCrashes(countly);
+
+    std::vector<std::map<std::string, std::string>> requests = sentCrashRequests(countly);
+    REQUIRE(requests.size() == 1);
+    CHECK(requests[0]["timestamp"] == "1700000000000");
+    const std::tm local = cly::utils::localTime(static_cast<std::time_t>(1700000000));
+    CHECK(requests[0]["hour"] == std::to_string(local.tm_hour));
+    CHECK(requests[0]["dow"] == std::to_string(local.tm_wday));
+  }
+
+  SUBCASE("a dump without a crash time, or with one later than now, is sent with the current time") {
+    Countly &countly = prepareDefaultInstance();
+    const long long before = nowMilliseconds();
+    writeFile(pathInDumpDirectory("undated.dmp"), minidump(0, {}));
+    writeFile(pathInDumpDirectory("future.dmp"), minidump(static_cast<uint32_t>(before / 1000 + 10 * 24 * 3600), {}));
+    startNativeCrashes(countly);
+
+    std::vector<std::map<std::string, std::string>> requests = sentCrashRequests(countly);
+    const long long after = nowMilliseconds();
+    REQUIRE(requests.size() == 2);
+    for (std::map<std::string, std::string> &request : requests) {
+      const long long timestamp = std::stoll(request["timestamp"]);
+      CHECK(timestamp >= before);
+      CHECK(timestamp <= after);
+    }
+  }
 }
 
 TEST_CASE("While the server's crash tracking setting is off, dumps stay for a later start") {
@@ -717,18 +827,99 @@ long long runHelperToExit(const std::string &mode) {
 #endif
 }
 
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+/**
+ * Reads the little-endian number of 'size' bytes at 'offset' of the dump, 0 when the dump is too short.
+ */
+uint64_t readNumber(const std::string &dump, uint64_t offset, int size) {
+  if (offset + static_cast<uint64_t>(size) > dump.size()) {
+    return 0;
+  }
+  uint64_t value = 0;
+  for (int index = size - 1; index >= 0; index--) {
+    value = (value << 8) | static_cast<unsigned char>(dump[static_cast<size_t>(offset) + static_cast<size_t>(index)]);
+  }
+  return value;
+}
+
+/**
+ * The lower-case file name of the module that holds the instruction pointer of the crashed thread's context in a 64-bit
+ * Windows minidump, empty when no module holds it.
+ */
+std::string crashedModuleName(const std::string &dump) {
+  const uint64_t streams = readNumber(dump, 8, 4);
+  const uint64_t directory = readNumber(dump, 12, 4);
+  uint64_t instruction = 0;
+  uint64_t modules = 0;
+  for (uint64_t index = 0; index < streams; index++) {
+    const uint64_t type = readNumber(dump, directory + index * 12, 4);
+    const uint64_t location = readNumber(dump, directory + index * 12 + 8, 4);
+    if (type == 6) {
+      // exception stream: the context's location follows the thread id and the 152-byte exception record; Rip is at 0xF8
+      instruction = readNumber(dump, readNumber(dump, location + 164, 4) + 0xF8, 8);
+    } else if (type == 4) {
+      modules = location;
+    }
+  }
+  const uint64_t count = readNumber(dump, modules, 4);
+  for (uint64_t index = 0; index < count; index++) {
+    // module list entries of 108 bytes: base, size, checksum, time stamp, then the location of the name
+    const uint64_t module = modules + 4 + index * 108;
+    const uint64_t base = readNumber(dump, module, 8);
+    if (instruction >= base && instruction < base + readNumber(dump, module + 8, 4)) {
+      const uint64_t name = readNumber(dump, module + 20, 4);
+      std::string path;
+      for (uint64_t character = 0; character < readNumber(dump, name, 4) / 2; character++) {
+        path.push_back(static_cast<char>(std::tolower(static_cast<int>(readNumber(dump, name + 4 + character * 2, 1)))));
+      }
+      return path.substr(path.find_last_of("\\/") + 1);
+    }
+  }
+  return "";
+}
+
+/**
+ * The lower-case file name of the crash helper program.
+ */
+std::string helperFileName() {
+  std::string path = COUNTLY_CRASH_HELPER_PATH;
+  std::transform(path.begin(), path.end(), path.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+  return path.substr(path.find_last_of("\\/") + 1);
+}
+#endif
+
 void checkCapturedCrash(const std::string &mode, long long expectedEnd, bool previousHandlerRuns = true) {
   Countly &countly = prepareDefaultInstance();
+#ifndef _WIN32
+  REQUIRE(setenv("COUNTLY_NATIVE_CRASH_TEST_SECRET", "secret-of-the-helper-environment", 1) == 0);
+#endif
   CHECK(runCrashHelper(mode) == expectedEnd);
   CHECK(fileExists(pathInDumpDirectory("marker.txt")) == previousHandlerRuns);
   REQUIRE(native_crash::listDumpFiles(DUMP_DIRECTORY).size() == 1);
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+#ifdef _MSC_VER
+  // with MSVC, an uncaught C++ exception reaches Breakpad's exception filter, whose context is the throw in the runtime
+  const bool startsInHelper = mode != "throw";
+#else
+  const bool startsInHelper = true;
+#endif
+  if (startsInHelper) {
+    std::string written;
+    REQUIRE(native_crash::readFile(native_crash::listDumpFiles(DUMP_DIRECTORY)[0], written));
+    CHECK(crashedModuleName(written) == helperFileName());
+  }
+#endif
 
   startNativeCrashes(countly);
   std::vector<json> crashes = sentCrashes(countly);
   REQUIRE(crashes.size() == 1);
   CHECK(crashes[0]["_native_cpp"] == true);
   CHECK(crashes[0]["_nonfatal"] == false);
-  CHECK(base64Decode(crashes[0]["_error"].get<std::string>()).compare(0, 4, "MDMP") == 0);
+  const std::string sent = base64Decode(crashes[0]["_error"].get<std::string>());
+  CHECK(sent.compare(0, 4, "MDMP") == 0);
+#ifndef _WIN32
+  CHECK(sent.find("secret-of-the-helper-environment") == std::string::npos);
+#endif
   CHECK(crashes[0]["_app_version"] == "7.7");
   CHECK(crashes[0]["_logs"] == "helper started\nabout to crash\n");
   CHECK(native_crash::listDumpFiles(DUMP_DIRECTORY).empty());

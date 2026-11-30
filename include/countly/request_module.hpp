@@ -1,5 +1,6 @@
 #ifndef REQUEST_MODULE_HPP_
 #define REQUEST_MODULE_HPP_
+#include <chrono>
 #include <functional>
 #include <map>
 #include <memory>
@@ -49,6 +50,12 @@ public:
   void processQueue(std::shared_ptr<std::mutex> mutex, bool closing = false);
 
   void addRequestToQueue(const std::map<std::string, std::string> &data);
+
+  /**
+   * Queues a request built as of the given time (see RequestBuilder::buildRequest), for something that happened earlier,
+   * such as a native crash sent at the next start.
+   */
+  void addRequestToQueue(const std::map<std::string, std::string> &data, std::chrono::system_clock::time_point when);
 
   /**
    * Clears the request queue. A request that processQueue() is sending meanwhile is not removed again once it is
