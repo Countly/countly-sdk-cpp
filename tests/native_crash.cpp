@@ -395,6 +395,7 @@ TEST_CASE("A native crash is sent with the time of the crash that the dump's hea
     writeFile(pathInDumpDirectory("future.dmp"), minidump(static_cast<uint32_t>(before / 1000 + 10 * 24 * 3600), {}));
     startNativeCrashes(countly);
 
+    // cppcheck-suppress misra-c2012-12.3 ; the comma separates template arguments, it is no comma operator
     std::vector<std::map<std::string, std::string>> requests = sentCrashRequests(countly);
     const long long after = nowMilliseconds();
     REQUIRE(requests.size() == 2);
