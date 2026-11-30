@@ -204,8 +204,10 @@ std::vector<json> sentCrashes(Countly &countly) {
 /**
  * The parameters of every crash request that the SDK sent.
  */
+// cppcheck-suppress misra-c2012-12.3 ; the comma separates template arguments, it is no comma operator
 std::vector<std::map<std::string, std::string>> sentCrashRequests(Countly &countly) {
   countly.processRQDebug();
+  // cppcheck-suppress misra-c2012-12.3 ; the comma separates template arguments, it is no comma operator
   std::vector<std::map<std::string, std::string>> requests;
   for (size_t index = 0; index < http_call_queue.size(); index++) {
     HTTPCall call = http_call_queue.at(index);
@@ -377,6 +379,7 @@ TEST_CASE("A native crash is sent with the time of the crash that the dump's hea
     writeFile(pathInDumpDirectory("dated.dmp"), minidump(1700000000, {}));
     startNativeCrashes(countly);
 
+    // cppcheck-suppress misra-c2012-12.3 ; the comma separates template arguments, it is no comma operator
     std::vector<std::map<std::string, std::string>> requests = sentCrashRequests(countly);
     REQUIRE(requests.size() == 1);
     CHECK(requests[0]["timestamp"] == "1700000000000");

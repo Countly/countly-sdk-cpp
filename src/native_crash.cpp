@@ -476,8 +476,8 @@ std::chrono::system_clock::time_point crashTime(const std::string &dump, std::ch
   if (!isMinidump(dump) || !readUInt32(dump, MINIDUMP_TIME_OFFSET, seconds) || seconds == 0) {
     return now;
   }
-  const std::chrono::system_clock::time_point time(std::chrono::seconds{seconds});
-  return time > now ? now : time;
+  const std::chrono::system_clock::time_point crashed(std::chrono::seconds{seconds});
+  return crashed > now ? now : crashed;
 }
 
 std::string base64Encode(const std::string &bytes) {

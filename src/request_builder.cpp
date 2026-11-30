@@ -51,6 +51,7 @@ std::string RequestBuilder::buildRequest(const std::map<std::string, std::string
 std::string RequestBuilder::buildRequest(const std::map<std::string, std::string> &data, std::chrono::system_clock::time_point when) {
   const auto timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(when.time_since_epoch());
 
+  // cppcheck-suppress y2038-unsafe-call ; the local time fields need a std::time_t, the same conversion as for the current time before
   std::time_t time = std::chrono::system_clock::to_time_t(when);
   // Not std::localtime/std::gmtime: they share one process-wide std::tm, so a
   // concurrent request build (each instance has its own update loop) can leave
