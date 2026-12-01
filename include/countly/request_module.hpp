@@ -1,5 +1,6 @@
 #ifndef REQUEST_MODULE_HPP_
 #define REQUEST_MODULE_HPP_
+#include <chrono>
 #include <functional>
 #include <map>
 #include <memory>
@@ -22,6 +23,14 @@ public:
   HTTPResponse sendHTTP(std::string path, std::string data);
 
   /**
+   * Takes back the extra time of requests with a large body, one second for every
+   * COUNTLY_HTTP_MIN_UPLOAD_BYTES_PER_SECOND bytes: a request in progress ends once it took
+   * COUNTLY_HTTP_REQUEST_TIMEOUT_SECONDS, and later requests get no extra time. With WinHTTP, it waits for that moment
+   * and ends the request itself. stop() calls it, so that it waits no longer for a request than without the extra time.
+   */
+  void limitSendTime();
+
+  /**
    * Sends a request that does not go through the request queue, such as a remote config download or the health
    * check, with the number of queued requests as "rr".
    *
@@ -41,6 +50,12 @@ public:
   void processQueue(std::shared_ptr<std::mutex> mutex, bool closing = false);
 
   void addRequestToQueue(const std::map<std::string, std::string> &data);
+
+  /**
+   * Queues a request built as of the given time (see RequestBuilder::buildRequest), for something that happened earlier,
+   * such as a native crash sent at the next start.
+   */
+  void addRequestToQueue(const std::map<std::string, std::string> &data, std::chrono::system_clock::time_point when);
 
   /**
    * Clears the request queue. A request that processQueue() is sending meanwhile is not removed again once it is
@@ -99,6 +114,13 @@ public:
   static void initGlobalNetworking();
 
 #ifdef COUNTLY_BUILD_TESTS
+  /**
+   * Replaces the time limits of the built-in HTTP clients for every instance: the connect, send and receive timeout,
+   * and the request timeout. Tests shorten them and put back COUNTLY_HTTP_CONNECT_TIMEOUT_SECONDS and
+   * COUNTLY_HTTP_REQUEST_TIMEOUT_SECONDS after.
+   */
+  static void setTimeLimitsForTests(unsigned int socketSeconds, unsigned int requestSeconds);
+
   /** Times curl_global_init actually ran. Structurally at most one. */
   static int globalNetworkingInitCount();
   /** Times initGlobalNetworking() was called, i.e. how much was deduplicated. */
