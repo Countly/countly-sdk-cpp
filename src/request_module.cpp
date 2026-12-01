@@ -714,6 +714,7 @@ HTTPResponse RequestModule::RequestModuleImpl::send(std::string path, std::strin
 
   const bool compressed = compress(path, data);
   HTTPResponse response = transmit(path, data);
+  // cppcheck-suppress knownConditionTrueFalse ; compress() is always false only in builds without COUNTLY_USE_ZLIB
   if (compressed) {
     checkCompressedAnswer(response, queued);
   }
