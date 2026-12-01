@@ -259,17 +259,20 @@ public:
    * Sets the directory of native crash dumps, the minidump files ("*.dmp") that a crash handler writes when the process
    * crashes. At start() the SDK sends every dump in it as an unhandled crash, Base64-encoded in "_error" with
    * "_native_cpp", and deletes the file; without the "crashes" consent it deletes the file without sending, and while
-   * the SDK behavior setting "Allow Crash Tracking" (crt) is off it leaves the files for a later start. The crash report
-   * carries the time of the crash from the dump's header. Before a Linux dump is sent, its streams with the command line
-   * and the environment of the process are overwritten with zero bytes, because they can carry secrets; a dump still
-   * holds other memory of the process, such as the stacks of its threads. A dump larger than 10 MB is deleted without
-   * being sent: such a file is usually a full memory dump, not a minidump. The dumps can come from the SDK's own handler
-   * (enableCrashReporting()) or from another tool, for example the LocalDumps of Windows Error Reporting. Use a directory
-   * that only this app writes, because the SDK sends and deletes every dump in it. For LocalDumps, set DumpFolder in the
-   * LocalDumps key of this app's executable: the default folder, %LOCALAPPDATA%\CrashDumps, holds the dumps of every
-   * program. Links in the directory are never read. Native crashes belong to the whole process, so only the default
-   * instance (getInstance()) handles them. Build with COUNTLY_USE_SQLITE and call setDatabasePath(): with requests in
-   * memory only, a crash whose request is not sent before the app ends is lost. Call it before start().
+   * the SDK behavior setting "Allow Crash Tracking" (crt) is off it leaves the files for a later start. A dump that the
+   * SDK can't delete, such as a read-only file, stays and is not sent, because each start would send it again. The
+   * crash report carries the time of the crash from the dump's header. Before a Linux dump is sent, its streams with
+   * the command line and the environment of the process are overwritten with zero bytes, because they can carry
+   * secrets; a dump still holds other memory of the process, such as the stacks of its threads. A dump larger than
+   * 10 MB is deleted without being sent: such a file is usually a full memory dump, not a minidump. The dumps can come
+   * from the SDK's own handler (enableCrashReporting()) or from another tool, for example the LocalDumps of Windows
+   * Error Reporting, but not from both: the SDK's handler passes each crash on, so the other tool writes a second dump
+   * of the same crash. Use a directory that only this app writes, because the SDK sends and deletes every dump in it.
+   * For LocalDumps, set DumpFolder in the LocalDumps key of this app's executable: the default folder,
+   * %LOCALAPPDATA%\CrashDumps, holds the dumps of every program. Links in the directory are never read. Native crashes
+   * belong to the whole process, so only the default instance (getInstance()) handles them. Build with
+   * COUNTLY_USE_SQLITE and call setDatabasePath(): with requests in memory only, a crash whose request is not sent
+   * before the app ends is lost. Call it before start().
    *
    * @param path: an existing directory that holds only this app's crash dumps, best as an absolute path
    */
@@ -279,21 +282,24 @@ public:
    * Turns on the automatic capture of native crashes. From start() on, the SDK's crash handler writes a minidump into
    * the directory of setCrashDumpDirectory() when the process crashes, with the breadcrumbs and the app version of that
    * moment, and the next start() sends it. Then the handler that was installed before runs, so the process ends the way
-   * it would without the SDK. The handler needs a build with COUNTLY_USE_BREAKPAD (Windows, Linux) and the
-   * "crashes" consent; the SDK behavior settings "Allow Automatic Crash Reporting" (acr) and "Allow Crash Tracking" (crt)
-   * turn it off and on. stop() turns it off. Once installed, the handler stays in the process: while it is off, it writes
-   * no dump and hands every crash on, so that a crash handler that other code installs later is never replaced. Its
-   * directory stays the one of its first start. Keep the SDK's library loaded while the process runs: after
-   * FreeLibrary() or dlclose(), the process's crash handlers would point into the unloaded library. On Linux, the
-   * handler needs a separate signal stack to write a dump of a stack overflow: the thread that turns the handler on gets
-   * one, and a thread of the app that should be covered too sets its own with sigaltstack. On Linux, the values on the
-   * thread stacks that are no pointers, such as the environment strings, are replaced in the dump. On Windows, abort(),
-   * pure virtual calls and invalid C runtime parameters give a dump only in code that uses the same C runtime library as
-   * the SDK: with the SDK as a DLL, build the app with the shared C runtime (/MD), because an app built with the static
-   * one (/MT) handles these errors in its own copy of the runtime. On 64-bit Windows, such a dump starts at the frame
-   * that called abort() or the C runtime function, not in the SDK's handler. MinGW builds capture crashes, but their dumps
-   * can't be symbolicated with dump_syms, because MinGW binaries carry no debug ID that a dump and a symbol file share.
-   * Only the default instance (getInstance()) can install it. Call it before start().
+   * it would without the SDK. Without setCrashDumpDirectory(), the handler stays off and start() logs a warning. The
+   * handler needs a build with COUNTLY_USE_BREAKPAD (Windows, Linux) and the "crashes" consent; the SDK behavior
+   * settings "Allow Automatic Crash Reporting" (acr) and "Allow Crash Tracking" (crt) turn it off and on. stop() turns
+   * it off. Once installed, the handler stays in the process: while it is off, it writes no dump and hands every crash
+   * on, so that a crash handler that other code installs later is never replaced. Its directory stays the one of its
+   * first start. Keep the SDK's library loaded while the process runs: after FreeLibrary() or dlclose(), the process's
+   * crash handlers would point into the unloaded library. On Linux, the handler needs a separate signal stack to write
+   * a dump of a stack overflow: the thread that turns the handler on gets one, and a thread of the app that should be
+   * covered too sets its own with sigaltstack. On Linux, the values on the thread stacks that are no pointers, such as
+   * the environment strings, are replaced in the dump. On Windows, abort(), pure virtual calls and invalid C runtime
+   * parameters give a dump only in code that uses the same C runtime library as the SDK: with the SDK as a DLL, build
+   * the app with the shared C runtime (/MD), because an app built with the static one (/MT) handles these errors in its
+   * own copy of the runtime. On 64-bit Windows, such a dump starts at the frame that called abort() or the C runtime
+   * function, not in the SDK's handler. On Windows, the handler gets no fail-fast crash, such as heap corruption that
+   * Windows finds, a failed /GS stack check or __fastfail(): Windows ends the process before a handler in the process
+   * runs. MinGW builds capture crashes, but their dumps can't be symbolicated with dump_syms, because MinGW binaries
+   * carry no debug ID that a dump and a symbol file share. Only the default instance (getInstance()) can install it.
+   * Call it before start().
    */
   void enableCrashReporting();
 

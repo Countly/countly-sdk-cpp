@@ -46,16 +46,20 @@
 - Processes of an app that share a crash dump directory send each dump once.
 - With requests kept in memory (no `COUNTLY_USE_SQLITE` database), `start()` logs a warning while a crash dump directory is set: a crash whose request is not sent before the app ends is lost.
 - A native crash dump is sent Base64-encoded in `_error` and is never cut by the internal limits. Without the "crashes" consent it is deleted unsent; while the SDK behavior setting "Allow Crash Tracking" (`crt`) is off, it stays for a later start.
+- A native crash dump that the SDK can't delete, such as a read-only file, stays and is not sent, because each start would send it again. The SDK logs an error.
 - A native crash is sent with the time of the crash from the dump's header, not the time of the next start.
 - Before a Linux dump is sent, its command line and environment are overwritten with zero bytes, because they can carry secrets such as tokens. The SDK's Linux handler also replaces the values on the thread stacks that are no pointers.
 - A native crash dump larger than 10 MB is deleted without being sent and logged as an error: such a file is usually a full memory dump, not a minidump.
 - Added `CrashData::nativeCrash`, true when the crash filter sees a native crash dump: its stack trace is the Base64-encoded minidump and must stay unchanged.
 - Added `enableCrashReporting()` and the CMake option `COUNTLY_USE_BREAKPAD` (off by default; Windows and Linux). The SDK's Breakpad handler writes a minidump on a crash, then calls the handler that was installed before it.
+- `start()` logs a warning when `enableCrashReporting()` was called without `setCrashDumpDirectory()`: without a directory, the SDK captures no native crash.
+- A crash dump directory takes the dumps of the SDK's handler or of another tool, such as the LocalDumps of Windows Error Reporting, but not of both: the SDK's handler passes each crash on, so the other tool writes a second dump of the same crash.
 - Once installed, the SDK's crash handler stays in the process. `stop()`, a removed "crashes" consent and the server's settings only turn it off, so that crash handlers that other code installs later are never replaced. Its dump directory stays the one of its first start.
 - Keep the SDK's library loaded once its crash handler is installed: after `FreeLibrary()` or `dlclose()`, a crash would call into the unloaded library.
 - The vendored Breakpad client is compiled under names of its own and is not exported from the SDK's library, so an app can link its own Breakpad next to it.
 - On Linux, a stack overflow gives a dump only on a thread with a separate signal stack: the thread that turns the handler on gets one, other threads of the app set their own with `sigaltstack`.
 - On Windows, `abort()`, pure virtual calls and invalid C runtime parameters give a dump only in code that uses the same C runtime DLL as the SDK, not with the static runtime (`/MT`). On 64-bit Windows, such a dump starts at the frame that called `abort()`, not in the SDK's handler.
+- On Windows, the handler gets no fail-fast crash, such as heap corruption that Windows finds, a failed `/GS` stack check or `__fastfail()`: Windows ends the process before a handler in the process runs.
 - With MinGW, the process ends with exit code 3 right after the dump of an `abort()`, an uncaught exception or a pure virtual call.
 - MinGW builds capture native crashes, but `dump_syms` can't make symbols that match their dumps, because MinGW binaries carry no debug ID.
 - Requests are built with fewer copies of their data, so a large request, such as one with a native crash dump, needs less memory.

@@ -166,7 +166,7 @@ std::string base64Decode(const std::string &text) {
   return bytes;
 }
 
-Countly &prepareNativeCrashes(Countly &countly) {
+Countly &prepareNativeCrashes(Countly &countly, bool withDumpDirectory = true) {
   countly.setHTTPClient(fakeSendHTTP);
   countly.disableHealthCheck();
   countly.disableSDKBehaviorSettingsUpdates();
@@ -176,7 +176,9 @@ Countly &prepareNativeCrashes(Countly &countly) {
   countly.setDeviceID(COUNTLY_TEST_DEVICE_ID);
   countly.setLogger(captureLog);
   countly.setMetrics("", "", "Test PC", "1920x1080", "", "2.0");
-  countly.setCrashDumpDirectory(DUMP_DIRECTORY);
+  if (withDumpDirectory) {
+    countly.setCrashDumpDirectory(DUMP_DIRECTORY);
+  }
   return countly;
 }
 
@@ -228,6 +230,32 @@ std::string dumpWithContext(const json &context) {
   REQUIRE_FALSE(block.empty());
   return fakeDump(300) + block + fakeDump(200);
 }
+
+/**
+ * Makes a dump that the SDK can read but not delete: a read-only file on Windows, a dump directory without write
+ * permission elsewhere. The destructor makes the dump deletable again.
+ */
+class UndeletableDump {
+public:
+  explicit UndeletableDump(const std::string &path) : dumpPath(path) { setDeletable(false); }
+  ~UndeletableDump() { setDeletable(true); }
+  UndeletableDump(const UndeletableDump &) = delete;
+  UndeletableDump &operator=(const UndeletableDump &) = delete;
+
+  /**
+   * Makes the dump deletable, or not deletable.
+   */
+  void setDeletable(bool deletable) {
+#ifdef _WIN32
+    (void)SetFileAttributesW(native_crash::widen(dumpPath).c_str(), deletable ? FILE_ATTRIBUTE_NORMAL : FILE_ATTRIBUTE_READONLY);
+#else
+    (void)chmod(DUMP_DIRECTORY, deletable ? (S_IRWXU | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH) : (S_IRUSR | S_IXUSR | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH)); // Flawfinder: ignore
+#endif
+  }
+
+private:
+  std::string dumpPath;
+};
 } // namespace
 
 TEST_CASE("A dump in the crash dump directory is sent at start as an unhandled native crash, and the file is deleted") {
@@ -508,6 +536,31 @@ TEST_CASE("A dump that another process holds is neither sent nor deleted, so tha
   native_crash::removeFile(busy);
 }
 
+TEST_CASE("A dump that the SDK can't delete stays and is not sent, so that no start sends it again, and it is sent once when it can be deleted") {
+#ifndef _WIN32
+  if (geteuid() == 0) {
+    MESSAGE("root deletes the files of a directory without write permission too, so the case is not checked");
+    return;
+  }
+#endif
+  Countly &countly = prepareDefaultInstance();
+  const std::string path = pathInDumpDirectory("undeletable.dmp");
+  writeFile(path, fakeDump(100));
+  UndeletableDump undeletable(path);
+  startNativeCrashes(countly);
+  CHECK(sentCrashes(countly).empty());
+  CHECK(fileExists(path));
+  CHECK(capturedLogContains("can't be deleted, so it is not sent"));
+
+  undeletable.setDeletable(true);
+  clearSDK();
+  clearCapturedLogs();
+  Countly &nextStart = prepareNativeCrashes(Countly::getInstance());
+  startNativeCrashes(nextStart);
+  CHECK(sentCrashes(nextStart).size() == 1);
+  CHECK_FALSE(fileExists(path));
+}
+
 TEST_CASE("A dump claim is refused while another claim holds the dump, and deleting through the claim removes the file") {
   resetDumpDirectory();
   const std::string path = pathInDumpDirectory("claimed.dmp");
@@ -576,6 +629,24 @@ TEST_CASE("Base64 encoding follows the standard alphabet and padding") {
   CHECK(native_crash::base64Encode("fo") == "Zm8=");
   CHECK(native_crash::base64Encode("foo") == "Zm9v");
   CHECK(native_crash::base64Encode(std::string("\xfb\xff\x00", 3)) == "+/8A");
+}
+
+TEST_CASE("enableCrashReporting without a crash dump directory gives a warning at start") {
+  SUBCASE("without a directory, start() warns that no native crash is captured") {
+    clearSDK();
+    clearCapturedLogs();
+    Countly &countly = prepareNativeCrashes(Countly::getInstance(), false);
+    countly.enableCrashReporting();
+    startNativeCrashes(countly);
+    CHECK(capturedLogContains("no crash dump directory is set"));
+    CHECK_FALSE(native_crash::isHandlerInstalled());
+  }
+  SUBCASE("with a directory, no such warning") {
+    Countly &countly = prepareDefaultInstance();
+    countly.enableCrashReporting();
+    startNativeCrashes(countly);
+    CHECK_FALSE(capturedLogContains("no crash dump directory is set"));
+  }
 }
 
 #ifndef COUNTLY_USE_BREAKPAD

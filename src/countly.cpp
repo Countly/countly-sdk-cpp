@@ -1381,10 +1381,15 @@ void Countly::sendNativeCrashDumps() {
     } else if (!claim.readAll(dump)) {
       log(LogLevel::ERROR, "[Countly] sendNativeCrashDumps, the native crash dump [" + path + "] can't be read, so it stays.");
       continue;
+    } else if (!claim.remove()) {
+      // deleted before its crash is queued, because a dump that stays would be sent again at each start
+      log(LogLevel::ERROR, "[Countly] sendNativeCrashDumps, the native crash dump [" + path + "] can't be deleted, so it is not sent: a dump that stays would be sent again at each start. Let the app delete the files in the crash dump directory.");
+      continue;
     } else {
       cly::native_crash::removeProcessDetails(dump);
       const std::chrono::system_clock::time_point crashTime = cly::native_crash::crashTime(dump, std::chrono::system_clock::now());
       crash_module->recordNativeCrash(std::move(dump), crashTime);
+      continue;
     }
     if (!claim.remove()) {
       log(LogLevel::ERROR, "[Countly] sendNativeCrashDumps, the native crash dump [" + path + "] can't be deleted, so the next start handles it again.");
@@ -1921,6 +1926,9 @@ void Countly::start(const std::string &app_key, const std::string &host, int por
   sendNativeCrashDumps();
   if (configuration->automaticCrashReporting && !cly::native_crash::isHandlerAvailable()) {
     log(LogLevel::WARNING, "[Countly] start, enableCrashReporting was called, but this build has no native crash handler: build the SDK with COUNTLY_USE_BREAKPAD (Windows, Linux) to capture native crashes. Dumps that another tool writes into the crash dump directory are still sent.");
+  }
+  if (configuration->automaticCrashReporting && configuration->crashDumpDirectory.empty()) {
+    log(LogLevel::WARNING, "[Countly] start, enableCrashReporting was called, but no crash dump directory is set: call setCrashDumpDirectory() before start(), or the SDK captures no native crash.");
   }
   {
     std::lock_guard<std::mutex> change(consent_change_mutex);
