@@ -20,6 +20,7 @@ option(COUNTLY_USE_CUSTOM_SHA256 "Use a custom SHA 256 library" OFF)
 option(COUNTLY_USE_SQLITE "Use SQLite" OFF)
 option(COUNTLY_USE_SYSTEM_SQLITE "Link the system SQLite instead of compiling the vendored amalgamation" OFF)
 option(COUNTLY_USE_SYSTEM_JSON "Compile against the system nlohmann_json instead of the vendored copy" OFF)
+option(COUNTLY_USE_ZLIB "Link zlib, which enableRequestCompression() needs to compress request bodies" OFF)
 option(COUNTLY_BUILD_TESTS "Build test programs" OFF)
 option(COUNTLY_BUILD_SAMPLE "Build Sample programs" OFF)
 
@@ -30,6 +31,7 @@ message("Use a custom SHA 256 library:" ${COUNTLY_USE_CUSTOM_SHA256})
 message("Use SQLite:" ${COUNTLY_USE_SQLITE})
 message("Use system SQLite:" ${COUNTLY_USE_SYSTEM_SQLITE})
 message("Use system nlohmann_json:" ${COUNTLY_USE_SYSTEM_JSON})
+message("Use zlib:" ${COUNTLY_USE_ZLIB})
 message("Build test programs:" ${COUNTLY_BUILD_TESTS})
 message("Build Sample programs:" ${COUNTLY_BUILD_SAMPLE})
 
@@ -123,6 +125,14 @@ elseif(NOT WIN32)
   target_link_libraries(countly CURL::libcurl)
 endif()
 
+if(COUNTLY_USE_ZLIB)
+  message("Linking zlib for request compression")
+  find_package(ZLIB REQUIRED)
+  # No public header changes with this definition, so only the library sees it
+  target_compile_definitions(countly PRIVATE COUNTLY_USE_ZLIB)
+  target_link_libraries(countly ZLIB::ZLIB)
+endif()
+
 if(COUNTLY_USE_SQLITE)
   # The public headers change with this definition, so code that includes them must see it too
   target_compile_definitions(countly PUBLIC COUNTLY_USE_SQLITE)
@@ -175,7 +185,8 @@ if(COUNTLY_BUILD_TESTS)
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/crash_reporting.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/location.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/server_url_app_key.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/tests/request_scenarios.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/request_scenarios.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/request_compression.cpp)
     
     target_compile_options(countly-tests PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-g>)
     # the request scenarios read and write their records under api/requests/
@@ -194,6 +205,11 @@ if(COUNTLY_BUILD_TESTS)
   if(COUNTLY_USE_CUSTOM_HTTP)
     message("Compiling definitions for custom http")
     target_compile_definitions(countly-tests PRIVATE COUNTLY_USE_CUSTOM_HTTP)
+  endif()
+  if(COUNTLY_USE_ZLIB)
+    # the compression tests decode what the SDK sent
+    target_compile_definitions(countly-tests PRIVATE COUNTLY_USE_ZLIB)
+    target_link_libraries(countly-tests ZLIB::ZLIB)
   endif()
   target_include_directories(countly-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/vendor/doctest/doctest)
   target_link_libraries(countly-tests countly)
@@ -249,6 +265,9 @@ if(NOT COUNTLY_USE_CUSTOM_HTTP AND NOT WIN32)
 endif()
 if(COUNTLY_USE_SQLITE AND COUNTLY_USE_SYSTEM_SQLITE)
   string(APPEND COUNTLY_CONFIG_DEPENDENCIES "\nfind_dependency(SQLite3)")
+endif()
+if(COUNTLY_USE_ZLIB)
+  string(APPEND COUNTLY_CONFIG_DEPENDENCIES "\nfind_dependency(ZLIB)")
 endif()
 include(CMakePackageConfigHelpers)
 configure_package_config_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/countlyConfig.cmake.in ${CMAKE_CURRENT_BINARY_DIR}/countlyConfig.cmake

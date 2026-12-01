@@ -179,6 +179,20 @@ jobs:
             "$WORK/app-sqlite-no-path/app"
           fi
 
+      - name: Install the port with the compression feature
+        run: '"$VCPKG_ROOT/vcpkg" install "countly-sdk-cpp[compression]" --recurse --overlay-ports="$WORK/ports" --triplet ${{ matrix.triplet }}'
+
+      - name: Build and run an app with the compression feature
+        if: matrix.run-app
+        run: |
+          cmake -S .github/package-check -B "$WORK/app-compression" -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$WORK/app-compression" --config Release
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            "$WORK/app-compression/Release/app.exe"
+          else
+            "$WORK/app-compression/app"
+          fi
+
   # ──────────────────────────────────────────────
   # Conan: the recipe builds from an archive of this
   # commit and its test_package runs, without and with
@@ -239,6 +253,9 @@ jobs:
 
       - name: Create the package with SQLite
         run: conan create "$WORK/recipe" --version "$COUNTLY_VERSION" --build=missing -o "countly-sdk-cpp/*:with_sqlite=True"
+
+      - name: Create the package with request compression
+        run: conan create "$WORK/recipe" --version "$COUNTLY_VERSION" --build=missing -o "countly-sdk-cpp/*:with_zlib=True"
 
       - name: Create the package as shared libraries
         run: conan create "$WORK/recipe" --version "$COUNTLY_VERSION" --build=missing -o "*:shared=True"

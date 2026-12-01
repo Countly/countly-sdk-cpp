@@ -568,6 +568,21 @@ public:
   void disableHealthCheck();
 
   /**
+   * Sends request bodies of 1 KB to 1 MB compressed with gzip, which makes them several times smaller. Off by
+   * default. The SDK compresses only after the server's SDK behavior settings answer said that it reads compressed
+   * bodies, so a server that doesn't know the feature keeps getting plain requests, and with
+   * disableSDKBehaviorSettingsUpdates() the SDK never compresses. When the server, or something in front of it,
+   * answers a compressed request without accepting it, that request goes plain on its next try and compression stops
+   * until a later SDK behavior settings answer says again that the server reads compressed bodies.
+   *
+   * It needs an SDK built with the CMake option COUNTLY_USE_ZLIB; in other builds it logs a warning and requests stay
+   * plain. A client set with setHTTPClient gets a compressed request with "?content_encoding=gzip" at the end of its
+   * path and the gzip data, which contains zero bytes, as 'data': it must send all data.size() bytes.
+   * Call it before start().
+   */
+  void enableRequestCompression();
+
+  /**
    * Disable SDK behavior settings updates that SDK performs periodically from the server.
    */
   void disableSDKBehaviorSettingsUpdates() {

@@ -6,8 +6,9 @@ submitted by copying them over:
 - `vcpkg/ports/countly-sdk-cpp` goes to `ports/countly-sdk-cpp` in [microsoft/vcpkg](https://github.com/microsoft/vcpkg).
 - `conan/countly-sdk-cpp` goes to `recipes/countly-sdk-cpp` in [conan-io/conan-center-index](https://github.com/conan-io/conan-center-index).
 
-Both build against the package manager's own nlohmann/json, OpenSSL, libcurl and (with the `sqlite` feature or the
-`with_sqlite` option) SQLite, and install the CMake package used as:
+Both build against the package manager's own nlohmann/json, OpenSSL, libcurl, (with the `sqlite` feature or the
+`with_sqlite` option) SQLite and (with the `compression` feature or the `with_zlib` option) zlib, and install the CMake
+package used as:
 
 ```cmake
 find_package(countly CONFIG REQUIRED)
@@ -40,6 +41,6 @@ local archive of the tree instead.
 
 `.github/workflows/packaging.yml` does that for every commit that touches the build or these files: it packs the commit
 with `git archive` (which, like GitHub's release archives, leaves the submodules out), builds the port and the recipe
-from that archive on Linux, Windows and macOS, and builds an app against each, without and with SQLite. The port is
-also built for arm64 Android, and the recipe also as shared libraries. It also checks that the versions in both match
-`COUNTLY_SDK_VERSION`.
+from that archive on Linux, Windows and macOS, and builds an app against each, without and with SQLite and with
+request compression. The port is also built for arm64 Android, and the recipe also as shared libraries. It also checks
+that the versions in both match `COUNTLY_SDK_VERSION`.

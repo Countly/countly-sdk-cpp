@@ -10,6 +10,8 @@ namespace cly {
 static constexpr const char *KEY_TIMESTAMP = "t"; // not used yet
 static constexpr const char *KEY_CONFIG = "c";    // used
 static constexpr const char *KEY_VERSION = "v";   // not used yet
+// Sent as "gzip=1" with the fetch, and answered next to "c" by a server that reads gzip-compressed request bodies
+static constexpr const char *KEY_GZIP = "gzip";
 
 static constexpr const char *KEY_TRACKING = "tracking";
 static constexpr const char *KEY_NETWORKING = "networking";
@@ -188,9 +190,15 @@ public:
       {
         std::lock_guard<std::mutex> mutexLock(*_mutex);
         data = {{"method", "sc"}, {"app_key", _configuration->appKey}, {"device_id", _configuration->deviceId}};
+        if (_configuration->requestCompressionEnabled) {
+          data[KEY_GZIP] = "1";
+        }
       }
+      const std::string server = _requestModule->currentServer();
       HTTPResponse response = _requestModule->sendImmediate("/o/sdk", _requestBuilder->buildRequest(data));
       if (response.success && isValidAnswer(response.data)) {
+        const nlohmann::json::const_iterator gzip = response.data.find(KEY_GZIP);
+        _requestModule->setCompressedBodiesAccepted(gzip != response.data.end() && gzip->is_boolean() && gzip->get<bool>(), server);
         nlohmann::json changedSettings;
         {
           std::lock_guard<std::mutex> lock(sbsMutex);

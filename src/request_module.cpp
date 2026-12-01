@@ -7,6 +7,7 @@
 #include <chrono>
 #include <deque>
 #include <iomanip>
+#include <utility>
 
 #ifndef COUNTLY_USE_CUSTOM_SHA256
 #include "openssl/sha.h"
@@ -24,6 +25,10 @@
 #else
 #include "curl/curl.h"
 #endif
+#endif
+
+#ifdef COUNTLY_USE_ZLIB
+#include <zlib.h>
 #endif
 
 #if !defined(_WIN32) && !defined(COUNTLY_USE_CUSTOM_HTTP)
@@ -47,6 +52,11 @@ public:
   std::chrono::steady_clock::time_point next_attempt_after_failure;
   std::chrono::steady_clock::time_point backoff_ends;
   std::function<void()> on_merge_delivered;
+  // Whether the latest SDK behavior settings answer of the current server said that it reads compressed bodies.
+  // Guarded by server_mutex.
+  bool server_reads_compressed = false;
+  // Set while compression is stopped because a compressed request was answered without being accepted.
+  std::atomic<bool> compression_stopped{false};
   std::shared_ptr<CountlyConfiguration> _configuration;
   std::shared_ptr<LoggerModule> _logger;
   std::shared_ptr<RequestBuilder> _requestBuilder;
@@ -75,12 +85,51 @@ public:
     }
 
     std::lock_guard<std::mutex> lk(server_mutex);
+    if (url != _configuration->serverUrl || port != _configuration->port || path != _configuration->serverPath) {
+      // another server gets plain requests until its own SDK behavior settings answer
+      server_reads_compressed = false;
+    }
     _configuration->serverUrl = url;
     _configuration->port = port;
     _configuration->serverPath = path;
   }
 
   ~RequestModuleImpl() { _logger.reset(); }
+
+  /**
+   * The server the requests go to, as "<URL>:<port><URL path>". The caller holds server_mutex.
+   */
+  std::string serverIdentity() const { return _configuration->serverUrl + ':' + std::to_string(_configuration->port) + _configuration->serverPath; }
+
+  /**
+   * Adds the checksum, compresses the body when it may go compressed, and sends the request.
+   *
+   * @param queued: true for a request of the request queue, which counts as accepted only when it was delivered;
+   *                an immediate request counts as accepted with any 2xx answer that is JSON
+   */
+  HTTPResponse send(std::string path, std::string data, bool queued);
+
+  /**
+   * Replaces the body with its gzip data and puts the compression marker on the path, when request compression is on,
+   * the current server said that it reads compressed bodies, compression isn't stopped, the path has no query, the
+   * body is 1 KB to 1 MB long and its gzip data is smaller.
+   *
+   * @return whether the request goes compressed
+   */
+  bool compress(std::string &path, std::string &data);
+
+  /**
+   * Stops compression when the answer to a compressed request shows that the request was answered but not accepted.
+   * With a client set with setHTTPClient every failure counts as answered: such a client may leave status_code 0 also
+   * when the server answered, and one that cuts the gzip data at a zero byte would otherwise fail the same request
+   * forever.
+   */
+  void checkCompressedAnswer(const HTTPResponse &response, bool queued);
+
+  /**
+   * Sends the body as it is to the path, with the HTTP client the app set or the built-in one.
+   */
+  HTTPResponse transmit(const std::string &path, const std::string &data);
 
   std::string calculateChecksum(const std::string &salt, const std::string &data) {
     std::string salted_data = data + salt;
@@ -151,6 +200,36 @@ bool isOlderThan(const std::string &request, unsigned int dropAgeHours) {
  * Whether the answer to a queued request means it was delivered: a 2xx status and a JSON object with a "result".
  */
 bool isDelivered(const HTTPResponse &response) { return response.success && response.data.is_object() && response.data.contains("result"); }
+
+const size_t COMPRESSION_MIN_BYTES = 1024;
+const size_t COMPRESSION_MAX_BYTES = 1048576;
+const char *const COMPRESSION_MARKER = "?content_encoding=gzip";
+
+#ifdef COUNTLY_USE_ZLIB
+/**
+ * Writes the gzip data (RFC 1952) of 'plain' into 'compressed'. Returns false when zlib fails.
+ */
+bool gzipBody(const std::string &plain, std::string &compressed) {
+  z_stream stream = z_stream();
+  // 15 window bits plus 16 make zlib write the gzip header and trailer instead of the zlib ones
+  if (deflateInit2(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
+    return false;
+  }
+  compressed.resize(deflateBound(&stream, static_cast<uLong>(plain.size())));
+  stream.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(plain.data()));
+  stream.avail_in = static_cast<uInt>(plain.size());
+  stream.next_out = reinterpret_cast<Bytef *>(&compressed[0]);
+  stream.avail_out = static_cast<uInt>(compressed.size());
+  const int result = deflate(&stream, Z_FINISH);
+  const uLong written = stream.total_out;
+  deflateEnd(&stream);
+  if (result != Z_STREAM_END) {
+    return false;
+  }
+  compressed.resize(written);
+  return true;
+}
+#endif
 
 /**
  * Process-wide libcurl initialisation.
@@ -405,7 +484,7 @@ void RequestModule::processQueue(std::shared_ptr<std::mutex> mutex, bool closing
 
       bool mergeDelivered = false;
       const std::chrono::steady_clock::time_point sent = std::chrono::steady_clock::now();
-      HTTPResponse response = sendHTTP("/i", data->getData() + "&rr=" + std::to_string(behind));
+      HTTPResponse response = impl->send("/i", data->getData() + "&rr=" + std::to_string(behind), true);
       const std::chrono::steady_clock::duration responseTime = std::chrono::steady_clock::now() - sent;
 
       {
@@ -471,44 +550,121 @@ void RequestModule::processQueue(std::shared_ptr<std::mutex> mutex, bool closing
   impl->is_queue_being_processed = false;
 }
 
-HTTPResponse RequestModule::sendImmediate(const std::string &path, const std::string &data) { return sendHTTP(path, data + "&rr=" + std::to_string(std::max(0LL, RQSize()))); }
+HTTPResponse RequestModule::sendImmediate(const std::string &path, const std::string &data) { return impl->send(path, data + "&rr=" + std::to_string(std::max(0LL, RQSize())), false); }
 
-HTTPResponse RequestModule::sendHTTP(std::string path, std::string data) {
-  const bool use_post = true;
-  impl->_logger->log(LogLevel::DEBUG, "[Countly] [RequestModule] sendHTTP, data: [" + data + "]");
-  if (!impl->_configuration->salt.empty()) {
-    std::string checksum = impl->calculateChecksum(impl->_configuration->salt, data);
+HTTPResponse RequestModule::sendHTTP(std::string path, std::string data) { return impl->send(std::move(path), std::move(data), false); }
+
+std::string RequestModule::currentServer() {
+  std::lock_guard<std::mutex> lk(impl->server_mutex);
+  return impl->serverIdentity();
+}
+
+void RequestModule::setCompressedBodiesAccepted(bool accepted, const std::string &server) {
+  if (!impl->_configuration->requestCompressionEnabled) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lk(impl->server_mutex);
+    if (server != impl->serverIdentity()) {
+      impl->_logger->log(LogLevel::DEBUG, "[Countly] [RequestModule] setCompressedBodiesAccepted, The answer is from a server the SDK no longer sends to, so it is ignored.");
+      return;
+    }
+    impl->server_reads_compressed = accepted;
+  }
+  if (accepted && impl->compression_stopped.exchange(false)) {
+    impl->_logger->log(LogLevel::INFO, "[Countly] [RequestModule] setCompressedBodiesAccepted, The server says again that it reads compressed request bodies, so requests are compressed again.");
+  }
+  impl->_logger->log(LogLevel::DEBUG, std::string("[Countly] [RequestModule] setCompressedBodiesAccepted, The server ") + (accepted ? "reads" : "does not say that it reads") + " compressed request bodies.");
+}
+
+HTTPResponse RequestModule::RequestModuleImpl::send(std::string path, std::string data, bool queued) {
+  _logger->log(LogLevel::DEBUG, "[Countly] [RequestModule] sendHTTP, data: [" + data + "]");
+  if (!_configuration->salt.empty()) {
+    std::string checksum = calculateChecksum(_configuration->salt, data);
     if (!data.empty()) {
       data += '&';
     }
 
     data += "checksum256=" + checksum;
-    impl->_logger->log(LogLevel::DEBUG, "[Countly] [RequestModule] sendHTTP, with checksum, data: [" + data + "]");
+    _logger->log(LogLevel::DEBUG, "[Countly] [RequestModule] sendHTTP, with checksum, data: [" + data + "]");
   }
 
+  const bool compressed = compress(path, data);
+  HTTPResponse response = transmit(path, data);
+  if (compressed) {
+    checkCompressedAnswer(response, queued);
+  }
+  return response;
+}
+
+bool RequestModule::RequestModuleImpl::compress(std::string &path, std::string &data) {
+#ifdef COUNTLY_USE_ZLIB
+  if (!_configuration->requestCompressionEnabled || compression_stopped.load() || data.size() < COMPRESSION_MIN_BYTES || data.size() > COMPRESSION_MAX_BYTES || path.find('?') != std::string::npos) {
+    return false;
+  }
+  {
+    std::lock_guard<std::mutex> lk(server_mutex);
+    if (!server_reads_compressed) {
+      return false;
+    }
+  }
+
+  std::string compressed;
+  if (!gzipBody(data, compressed)) {
+    _logger->log(LogLevel::DEBUG, "[Countly] [RequestModule] sendHTTP, Compressing the request body failed, so it is sent uncompressed.");
+    return false;
+  }
+  if (compressed.size() >= data.size()) {
+    return false;
+  }
+
+  _logger->log(LogLevel::DEBUG, "[Countly] [RequestModule] sendHTTP, The request body is sent gzip-compressed, [" + std::to_string(data.size()) + "] -> [" + std::to_string(compressed.size()) + "] bytes.");
+  data.swap(compressed);
+  path += COMPRESSION_MARKER;
+  return true;
+#else
+  (void)path;
+  (void)data;
+  return false;
+#endif
+}
+
+void RequestModule::RequestModuleImpl::checkCompressedAnswer(const HTTPResponse &response, bool queued) {
+  const bool accepted = queued ? isDelivered(response) : (response.success && !response.data.is_null() && !response.data.is_discarded());
+  const bool answered = response.status_code > 0 || _configuration->http_client_function != nullptr;
+  if (accepted || !answered) {
+    return;
+  }
+  if (!compression_stopped.exchange(true)) {
+    _logger->log(LogLevel::INFO, "[Countly] [RequestModule] sendHTTP, A compressed request was not accepted, so requests are sent uncompressed until an SDK behavior settings answer says again that the server reads compressed request bodies.");
+  }
+}
+
+HTTPResponse RequestModule::RequestModuleImpl::transmit(const std::string &path, const std::string &data) {
+  const bool use_post = true;
   HTTPResponse response;
   response.success = false;
 
 #ifdef COUNTLY_USE_CUSTOM_HTTP
-  if (!impl->_configuration->http_client_function) {
-    impl->_logger->log(LogLevel::FATAL, "[Countly] [RequestModule] sendHTTP, Missing HTTP client function");
+  if (!_configuration->http_client_function) {
+    _logger->log(LogLevel::FATAL, "[Countly] [RequestModule] sendHTTP, Missing HTTP client function");
     return response;
   }
 
-  return impl->_configuration->http_client_function(use_post, path, data);
+  return _configuration->http_client_function(use_post, path, data);
 #else
-  if (impl->_configuration->http_client_function) {
-    return impl->_configuration->http_client_function(use_post, path, data);
+  if (_configuration->http_client_function) {
+    return _configuration->http_client_function(use_post, path, data);
   }
 
   std::string server_url;
   std::string server_path;
   unsigned int port;
   {
-    std::lock_guard<std::mutex> lk(impl->server_mutex);
-    server_url = impl->_configuration->serverUrl;
-    server_path = impl->_configuration->serverPath;
-    port = impl->_configuration->port;
+    std::lock_guard<std::mutex> lk(server_mutex);
+    server_url = _configuration->serverUrl;
+    server_path = _configuration->serverPath;
+    port = _configuration->port;
   }
   const std::string request_path = server_path + path;
 #ifdef _WIN32
@@ -589,7 +745,7 @@ HTTPResponse RequestModule::sendHTTP(std::string path, std::string data) {
           if (response.success && !body.empty()) {
             const nlohmann::json &parseResult = nlohmann::json::parse(body, nullptr, false);
             if (parseResult.is_discarded()) {
-              impl->_logger->log(LogLevel::DEBUG, "[Countly] [RequestModule] sendHTTP, Returned response from the server was not a valid JSON.");
+              _logger->log(LogLevel::DEBUG, "[Countly] [RequestModule] sendHTTP, Returned response from the server was not a valid JSON.");
             } else {
               response.data = parseResult;
             }
@@ -616,9 +772,11 @@ HTTPResponse RequestModule::sendHTTP(std::string path, std::string data) {
     std::ostringstream full_url_stream;
     full_url_stream << server_url << ':' << std::dec << port << request_path;
 
-    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, data.c_str());
+    // The size is given because gzip data contains zero bytes, where a body read as a C string would end
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, data.data());
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(data.size()));
 
-    impl->_logger->log(LogLevel::DEBUG, "[Countly] [RequestModule] sendHTTP, request: [" + full_url_stream.str() + "]");
+    _logger->log(LogLevel::DEBUG, "[Countly] [RequestModule] sendHTTP, request: [" + full_url_stream.str() + "]");
 
     std::string full_url = full_url_stream.str();
     curl_easy_setopt(curl, CURLOPT_URL, full_url.c_str());
@@ -642,7 +800,7 @@ HTTPResponse RequestModule::sendHTTP(std::string path, std::string data) {
       if (!body.empty()) {
         const nlohmann::json &parseResult = nlohmann::json::parse(body, nullptr, false);
         if (parseResult.is_discarded()) {
-          impl->_logger->log(LogLevel::DEBUG, "[Countly] [RequestModule] sendHTTP, Returned response from the server was not a valid JSON.");
+          _logger->log(LogLevel::DEBUG, "[Countly] [RequestModule] sendHTTP, Returned response from the server was not a valid JSON.");
         } else {
           response.data = parseResult;
         }
@@ -651,7 +809,7 @@ HTTPResponse RequestModule::sendHTTP(std::string path, std::string data) {
     curl_easy_cleanup(curl);
   }
 #endif
-  impl->_logger->log(LogLevel::DEBUG, "[Countly] [RequestModule] sendHTTP, response: [" + response.data.dump() + "]");
+  _logger->log(LogLevel::DEBUG, "[Countly] [RequestModule] sendHTTP, response: [" + response.data.dump() + "]");
   return response;
 #endif
 }

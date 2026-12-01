@@ -22,11 +22,13 @@ class CountlySdkCppConan(ConanFile):
         "shared": [True, False],
         "fPIC": [True, False],
         "with_sqlite": [True, False],
+        "with_zlib": [True, False],
     }
     default_options = {
         "shared": False,
         "fPIC": True,
         "with_sqlite": False,
+        "with_zlib": False,
     }
     implements = ["auto_shared_fpic"]
 
@@ -43,6 +45,8 @@ class CountlySdkCppConan(ConanFile):
             self.requires("libcurl/[>=7.78 <9]")
         if self.options.with_sqlite:
             self.requires("sqlite3/3.54.0")
+        if self.options.with_zlib:
+            self.requires("zlib/[>=1.2.11 <2]")
 
     def validate(self):
         check_min_cppstd(self, 14)
@@ -58,6 +62,7 @@ class CountlySdkCppConan(ConanFile):
         tc.cache_variables["COUNTLY_USE_SYSTEM_JSON"] = True
         tc.cache_variables["COUNTLY_USE_SQLITE"] = bool(self.options.with_sqlite)
         tc.cache_variables["COUNTLY_USE_SYSTEM_SQLITE"] = bool(self.options.with_sqlite)
+        tc.cache_variables["COUNTLY_USE_ZLIB"] = bool(self.options.with_zlib)
         tc.cache_variables["COUNTLY_BUILD_TESTS"] = False
         tc.cache_variables["COUNTLY_BUILD_SAMPLE"] = False
         tc.generate()

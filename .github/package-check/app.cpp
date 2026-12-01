@@ -16,6 +16,8 @@ int main() {
 #ifdef EXPECT_COUNTLY_SQLITE
   countly.setDatabasePath("install_check.db");
 #endif
+  // works in every build: without zlib it logs a warning and requests stay plain
+  countly.enableRequestCompression();
   countly.setDeviceID("install-check-device");
   countly.start("install-check-app-key", "https://example.invalid", 443, false);
 

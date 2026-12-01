@@ -26,7 +26,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get -qq update
-          sudo apt-get -qq install -y --no-install-recommends clang-18 clang-tidy-18 libcurl4-openssl-dev libssl-dev
+          sudo apt-get -qq install -y --no-install-recommends clang-18 clang-tidy-18 libcurl4-openssl-dev libssl-dev zlib1g-dev
 
       # On pull requests the base branch is analyzed too, so that only findings it lacks can fail the job.
       - name: Analyze the SDK
@@ -34,7 +34,7 @@ jobs:
           # Runs clang-tidy over the sources of the checkout in $1 and writes the findings as SARIF to $2.sarif.
           analyze() {
             cd "$1"
-            cmake -DCOUNTLY_USE_SQLITE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 -B build .
+            cmake -DCOUNTLY_USE_SQLITE=ON -DCOUNTLY_USE_ZLIB=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 -B build .
             # run-clang-tidy analyzes nothing, and reports nothing, when its file pattern matches no source.
             if ! grep -qF "\"file\": \"$PWD/src/" build/compile_commands.json; then
               echo "::error title=clang-tidy::The compilation database has no source under $PWD/src"
