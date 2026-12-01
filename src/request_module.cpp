@@ -759,7 +759,7 @@ void RequestModule::RequestModuleImpl::checkCompressedAnswer(const HTTPResponse 
     return;
   }
   if (!compression_stopped.exchange(true)) {
-    _logger->log(LogLevel::INFO, "[Countly] [RequestModule] sendHTTP, A compressed request was not accepted, so requests are sent uncompressed until an SDK behavior settings answer says again that the server reads compressed request bodies.");
+    _logger->log(LogLevel::INFO, "[Countly] [RequestModule] sendHTTP, A compressed request failed or was not accepted, so requests are sent uncompressed until an SDK behavior settings answer says again that the server reads compressed request bodies.");
   }
 }
 

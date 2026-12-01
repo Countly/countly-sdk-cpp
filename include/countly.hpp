@@ -633,7 +633,9 @@ public:
    *
    * It needs an SDK built with the CMake option COUNTLY_USE_ZLIB; in other builds it logs a warning and requests stay
    * plain. A client set with setHTTPClient gets a compressed request with "?content_encoding=gzip" at the end of its
-   * path and the gzip data, which contains zero bytes, as 'data': it must send all data.size() bytes.
+   * path and the gzip data, which contains zero bytes, as 'data': it must send all data.size() bytes. Such a client
+   * may report no status code, so every failed compressed request it sends, also one that got no answer, stops
+   * compression until the next SDK behavior settings answer.
    * Call it before start().
    */
   void enableRequestCompression();
