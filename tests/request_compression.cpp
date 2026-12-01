@@ -210,11 +210,21 @@ struct ModuleFixture {
     requestModule->setCompressedBodiesAccepted(true, requestModule->currentServer());
   }
 
+  /**
+   * Hands over the requests the HTTP client got since the last call.
+   */
+  std::vector<SentRequest> takeSent() {
+    std::vector<SentRequest> taken;
+    taken.swap(sent);
+    return taken;
+  }
+
   SentRequest send(const std::string &body, const std::string &path = "/i") {
-    sent.clear();
+    takeSent();
     requestModule->sendHTTP(path, body);
-    REQUIRE(sent.size() == 1);
-    return sent[0];
+    const std::vector<SentRequest> requests = takeSent();
+    REQUIRE(requests.size() == 1);
+    return requests[0];
   }
 };
 
