@@ -150,6 +150,18 @@ def build_sbom() -> dict:
             ],
         },
         {
+            "bom-ref": "zlib",
+            "type": "library",
+            "name": "zlib",
+            "purl": "pkg:generic/zlib",
+            "scope": "optional",
+            "properties": [
+                prop("countly:origin", "system library, resolved at consumer build time (find_package(ZLIB))"),
+                prop("countly:cmake-option", "COUNTLY_USE_ZLIB=ON"),
+                prop("countly:condition", "linked only when COUNTLY_USE_ZLIB=ON, for gzip-compressed request bodies; version is determined by the consumer's environment"),
+            ],
+        },
+        {
             "bom-ref": "winhttp",
             "type": "library",
             "name": "WinHTTP",

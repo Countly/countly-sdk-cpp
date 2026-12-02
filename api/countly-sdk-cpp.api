@@ -117,6 +117,7 @@ cly::Countly::enableCrashReporting method void () public
 cly::Countly::enableImmediateRequestOnStop method void () public
 cly::Countly::enableManualSessionControl method void () public
 cly::Countly::enableRemoteConfig method void () public
+cly::Countly::enableRequestCompression method void () public
 cly::Countly::endSession method bool () public
 cly::Countly::enrollABOnRCDownload method void () public
 cly::Countly::fillEventsIntoJson method void (nlohmann::json &, std::string &) public
@@ -220,6 +221,7 @@ cly::CountlyConfiguration::maxStackTraceLinesPerThread field unsigned int public
 cly::CountlyConfiguration::maxValueSize field unsigned int public
 cly::CountlyConfiguration::metrics field nlohmann::json public
 cly::CountlyConfiguration::port field unsigned int public
+cly::CountlyConfiguration::requestCompressionEnabled field bool public
 cly::CountlyConfiguration::requestDropAgeHours field unsigned int public
 cly::CountlyConfiguration::requestQueueThreshold field unsigned int public
 cly::CountlyConfiguration::salt field std::string public
@@ -351,6 +353,7 @@ cly::RequestModule::RequestModule constructor void (std::shared_ptr<CountlyConfi
 cly::RequestModule::addRequestToQueue method void (const std::map<std::string, std::string> &) public
 cly::RequestModule::addRequestToQueue method void (const std::map<std::string, std::string> &, std::chrono::system_clock::time_point) public
 cly::RequestModule::clearRequestQueue method void () public
+cly::RequestModule::currentServer method std::string () public
 cly::RequestModule::initGlobalNetworking method void () static public
 cly::RequestModule::limitSendTime method void () public
 cly::RequestModule::processQueue method void (std::shared_ptr<std::mutex>, bool) public
@@ -358,6 +361,7 @@ cly::RequestModule::removeOtherAppKeysFromQueue method long long (const std::str
 cly::RequestModule::replaceAppKeysInQueue method void (const std::string &) public
 cly::RequestModule::sendHTTP method HTTPResponse (std::string, std::string) public
 cly::RequestModule::sendImmediate method HTTPResponse (const std::string &, const std::string &) public
+cly::RequestModule::setCompressedBodiesAccepted method void (bool, const std::string &) public
 cly::RequestModule::setConfigurationProvider method void (std::weak_ptr<ConfigurationProvider>) public
 cly::RequestModule::setOnMergeDelivered method void (std::function<void ()>) public
 cly::RequestModule::setServerUrl method void (const std::string &, unsigned int, const std::string &) public

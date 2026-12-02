@@ -3211,6 +3211,20 @@ void Countly::disableHealthCheck() {
   configuration->healthCheckEnabled = false;
 }
 
+void Countly::enableRequestCompression() {
+  if (is_sdk_initialized) {
+    log(LogLevel::WARNING, "[Countly] enableRequestCompression, This method can't be called after SDK initialization. Returning.");
+    return;
+  }
+
+#ifdef COUNTLY_USE_ZLIB
+  std::lock_guard<std::mutex> lk(*mutex);
+  configuration->requestCompressionEnabled = true;
+#else
+  log(LogLevel::WARNING, "[Countly] enableRequestCompression, This build of the SDK has no zlib (CMake option COUNTLY_USE_ZLIB), so request bodies stay uncompressed.");
+#endif
+}
+
 void Countly::sendHealthCheck() {
   if (!configuration->healthCheckEnabled) {
     log(LogLevel::DEBUG, "[Countly] sendHealthCheck, the health check is disabled, nothing is sent");

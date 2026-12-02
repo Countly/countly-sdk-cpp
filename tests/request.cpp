@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <ctime>
 #include <iostream>
 #include <map>
@@ -32,6 +33,9 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
+#endif
+#ifdef COUNTLY_USE_ZLIB
+#include <zlib.h>
 #endif
 using namespace cly;
 using namespace std;
@@ -449,8 +453,8 @@ long receiveFrom(Socket socket, char *buffer, size_t size) { return static_cast<
  *
  * An answering server replies to every complete request with 200 and {"result":"Success"}
  * and records its request line and body; with a body rate, it reads each body at that many bytes per second, like a
- * slow connection. A silent server accepts connections and never replies; it records
- * how long each connection stayed open until the client closed it.
+ * slow connection. replyWith() and answerSettingsWith() change its answers. A silent server accepts connections and
+ * never replies; it records how long each connection stayed open until the client closed it.
  */
 class LocalHTTPServer {
 public:
@@ -528,6 +532,25 @@ public:
    * The bytes of the request body that the server is reading now, 0 between requests.
    */
   size_t bodyBytesInProgress() const { return _body_bytes_in_progress.load(); }
+
+  /**
+   * What an answering server does with a complete request that is not an SDK behavior settings fetch: SUCCESS answers
+   * 200 and {"result":"Success"}, REFUSE answers 400, and NO_ANSWER closes the connection without an answer.
+   */
+  enum class Reply : std::uint8_t { SUCCESS, REFUSE, NO_ANSWER };
+
+  /**
+   * Sets the reply to the requests that arrive from now on.
+   */
+  void replyWith(Reply reply) { _reply.store(reply); }
+
+  /**
+   * Answers every SDK behavior settings fetch, a "method=sc" request to /o/sdk, with 200 and this JSON text from now on.
+   */
+  void answerSettingsWith(const std::string &settings) {
+    std::lock_guard<std::mutex> lock(_mutex);
+    _settings_answer = settings;
+  }
 
 private:
   struct HeldConnection {
@@ -626,13 +649,32 @@ private:
       return;
     }
 
+    const std::string request_line = request.substr(0, request.find("\r\n"));
+    const std::string body = request.substr(header_end + 4);
+    std::string settings_answer;
     {
       std::lock_guard<std::mutex> lock(_mutex);
-      _request_lines.push_back(request.substr(0, request.find("\r\n")));
-      _request_bodies.push_back(request.substr(header_end + 4));
+      _request_lines.push_back(request_line);
+      _request_bodies.push_back(body);
+      settings_answer = _settings_answer;
     }
 
-    const std::string response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 20\r\nConnection: close\r\n\r\n{\"result\":\"Success\"}";
+    const Reply reply = _reply.load();
+    if (!settings_answer.empty() && request_line.find("/o/sdk ") != std::string::npos && body.find("method=sc") != std::string::npos) {
+      respond(client, "200 OK", settings_answer);
+    } else if (reply == Reply::REFUSE) {
+      respond(client, "400 Bad Request", "{\"result\":\"Invalid gzip body\"}");
+    } else if (reply == Reply::SUCCESS) {
+      respond(client, "200 OK", "{\"result\":\"Success\"}");
+    }
+    closeSocket(client);
+  }
+
+  /**
+   * Sends an HTTP answer with the status and the JSON text as its body.
+   */
+  static void respond(Socket client, const std::string &status, const std::string &json) {
+    const std::string response = "HTTP/1.1 " + status + "\r\nContent-Type: application/json\r\nContent-Length: " + std::to_string(json.size()) + "\r\nConnection: close\r\n\r\n" + json;
 #ifdef SO_NOSIGPIPE
     int no_sigpipe = 1;
     ::setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe));
@@ -642,7 +684,6 @@ private:
 #else
     ::send(client, response.data(), static_cast<int>(response.size()), 0);
 #endif
-    closeSocket(client);
   }
 
   const bool _answering;
@@ -652,10 +693,13 @@ private:
   int _port = 0;
   std::thread _thread;
   std::atomic<bool> _stopping{false};
+  std::atomic<Reply> _reply{Reply::SUCCESS};
   mutable std::mutex _mutex;
   std::vector<std::string> _request_lines;
   std::vector<std::string> _request_bodies;
   std::vector<std::chrono::milliseconds> _closed_durations;
+  // Guarded by _mutex, empty while the server answers behavior settings fetches as other requests
+  std::string _settings_answer;
 };
 } // namespace
 
@@ -1004,5 +1048,125 @@ TEST_CASE("Built-in HTTP client on a slow connection") {
     CHECK(stop_duration < std::chrono::seconds(4));
   }
 }
+
+#ifdef COUNTLY_USE_ZLIB
+/**
+ * The plain body of gzip data. 'whole' says whether the data was one complete gzip stream.
+ */
+static std::string gunzipBody(const std::string &compressed, bool &whole) {
+  z_stream stream = z_stream();
+  whole = false;
+  if (inflateInit2(&stream, 15 + 16) != Z_OK) {
+    return std::string();
+  }
+  std::string plain(4 * 1024 * 1024, '\0');
+  stream.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(compressed.data()));
+  stream.avail_in = static_cast<uInt>(compressed.size());
+  stream.next_out = reinterpret_cast<Bytef *>(&plain[0]);
+  stream.avail_out = static_cast<uInt>(plain.size());
+  const int result = inflate(&stream, Z_FINISH);
+  const uLong written = stream.total_out;
+  const uInt unread = stream.avail_in;
+  inflateEnd(&stream);
+  whole = result == Z_STREAM_END && unread == 0;
+  plain.resize(written);
+  return plain;
+}
+
+TEST_CASE("Built-in HTTP client with request compression") {
+  const std::string database_path = "test-countly-http.db";
+  remove(database_path.c_str());
+  LocalHTTPServer server(true);
+  server.answerSettingsWith("{\"v\":2,\"t\":1,\"c\":{},\"gzip\":true}");
+  test_utils::clearCapturedLogs();
+  std::shared_ptr<cly::Countly> countly = std::make_shared<cly::Countly>();
+  countly->setLogger(test_utils::captureLog);
+  countly->setDeviceID(COUNTLY_TEST_DEVICE_ID);
+  countly->SetPath(database_path);
+  countly->disableHealthCheck();
+  countly->enableManualSessionControl();
+  countly->enableImmediateRequestOnStop();
+  countly->setUpdateInterval(60000);
+  countly->setFailedRequestCooldown(1);
+  countly->setSalt("test-salt");
+  countly->enableRequestCompression();
+  countly->start(COUNTLY_TEST_APP_KEY, "http://127.0.0.1", server.port(), false);
+
+  const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (!test_utils::capturedLogContains("_fetchConfigFromServerHTTP, SDK config") && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  REQUIRE(test_utils::capturedLogContains("_fetchConfigFromServerHTTP, SDK config"));
+  REQUIRE(receivedRequestWith(server, "gzip=1"));
+
+  // Records 30 events and sends them as one request of about 2 KB
+  const auto sendEvents = [&countly](const std::string &prefix) {
+    for (int index = 0; index < 30; index++) {
+      countly->RecordEvent(prefix + std::to_string(index), 1);
+    }
+    countly->flushEvents();
+    countly->processRQDebug();
+  };
+  const std::string compressed_line = "POST /i?content_encoding=gzip HTTP/1.1";
+  bool whole = false;
+
+  // The whole gzip data arrives, with its zero bytes, and holds the plain body with its checksum
+  size_t seen = server.requestLines().size();
+  sendEvents("compressed_");
+  std::vector<std::string> lines = server.requestLines();
+  std::vector<std::string> bodies = server.requestBodies();
+  REQUIRE(lines.size() == seen + 1);
+  CHECK(lines[seen] == compressed_line);
+  const std::string plain = gunzipBody(bodies[seen], whole);
+  REQUIRE(whole);
+  CHECK(bodies[seen].size() < plain.size());
+  CHECK(plain.find("compressed_29") != std::string::npos);
+  CHECK(plain.find("&checksum256=") != std::string::npos);
+  CHECK(countly->checkRQSize() == 0);
+
+  // A request that gets no answer keeps compression on: its retry after the cool-down goes compressed again
+  server.replyWith(LocalHTTPServer::Reply::NO_ANSWER);
+  seen = server.requestLines().size();
+  sendEvents("unanswered_");
+  lines = server.requestLines();
+  REQUIRE(lines.size() == seen + 1);
+  CHECK(lines[seen] == compressed_line);
+  CHECK(countly->checkRQSize() == 1);
+  CHECK_FALSE(test_utils::capturedLogContains("requests are sent uncompressed until"));
+  server.replyWith(LocalHTTPServer::Reply::SUCCESS);
+  std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+  seen = server.requestLines().size();
+  countly->processRQDebug();
+  lines = server.requestLines();
+  REQUIRE(lines.size() == seen + 1);
+  CHECK(lines[seen] == compressed_line);
+  CHECK(countly->checkRQSize() == 0);
+
+  // A 400 answer stops compression: the retry after the cool-down goes plain, with the same body
+  server.replyWith(LocalHTTPServer::Reply::REFUSE);
+  seen = server.requestLines().size();
+  sendEvents("refused_");
+  lines = server.requestLines();
+  bodies = server.requestBodies();
+  REQUIRE(lines.size() == seen + 1);
+  CHECK(lines[seen] == compressed_line);
+  const std::string refused_plain = gunzipBody(bodies[seen], whole);
+  REQUIRE(whole);
+  server.replyWith(LocalHTTPServer::Reply::SUCCESS);
+  std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+  seen = server.requestLines().size();
+  countly->processRQDebug();
+  lines = server.requestLines();
+  bodies = server.requestBodies();
+  REQUIRE(lines.size() == seen + 1);
+  CHECK(lines[seen] == "POST /i HTTP/1.1");
+  CHECK(bodies[seen] == refused_plain);
+  CHECK(countly->checkRQSize() == 0);
+
+  countly.reset();
+  server.stop();
+  remove(database_path.c_str());
+}
+#endif
 
 #endif

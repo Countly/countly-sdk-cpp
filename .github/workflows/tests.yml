@@ -96,6 +96,12 @@ jobs:
           - name: system-sqlite
             flags: -DCOUNTLY_USE_SQLITE=ON -DCOUNTLY_USE_SYSTEM_SQLITE=ON
             apt: libsqlite3-dev
+          - name: zlib
+            flags: -DCOUNTLY_USE_SQLITE=ON -DCOUNTLY_USE_ZLIB=ON
+            apt: zlib1g-dev
+          - name: zlib-sanitizer-asan
+            flags: -DCOUNTLY_USE_SQLITE=ON -DCOUNTLY_USE_ZLIB=ON -DCMAKE_CXX_FLAGS="-fsanitize=address -fno-omit-frame-pointer" -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address" -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=address"
+            apt: zlib1g-dev
           - name: cpp17
             flags: -DCOUNTLY_USE_SQLITE=ON -DCMAKE_CXX_STANDARD=17
           - name: cpp20
@@ -354,12 +360,12 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get $APT_OPTS update
-          sudo apt-get $APT_OPTS install -y --no-install-recommends libcurl4-openssl-dev libssl-dev gcovr
+          sudo apt-get $APT_OPTS install -y --no-install-recommends libcurl4-openssl-dev libssl-dev zlib1g-dev gcovr
 
       # Atomic counters: the SDK's request thread runs beside the tests, and racing plain counters yield negative branch counts that gcovr rejects.
       - name: Build the tests with coverage
         run: |
-          cmake -DCOUNTLY_BUILD_TESTS=1 -DCOUNTLY_USE_SQLITE=ON -DCMAKE_BUILD_TYPE=Debug \
+          cmake -DCOUNTLY_BUILD_TESTS=1 -DCOUNTLY_USE_SQLITE=ON -DCOUNTLY_USE_ZLIB=ON -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_FLAGS="--coverage -fprofile-update=atomic" -DCMAKE_CXX_FLAGS="--coverage -fprofile-update=atomic" \
             -DCMAKE_EXE_LINKER_FLAGS=--coverage -DCMAKE_SHARED_LINKER_FLAGS=--coverage -B build .
           cmake --build build -j 4

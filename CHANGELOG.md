@@ -65,6 +65,9 @@
 - Requests are built with fewer copies of their data, so a large request, such as one with a native crash dump, needs less memory.
 - The minidumps of the SDK's crash handler hold the breadcrumbs and the app version of the crash moment. The SDK behavior setting "Allow Automatic Crash Reporting" (`acr`) turns the handler on and off.
 - The vendored Breakpad client (`vendor/breakpad`, updated with `scripts/update_breakpad.py`) needs a C++17 compiler; the SDK itself still builds with C++14.
+- Added `enableRequestCompression()` for sending request bodies of 1 KB to 1 MB compressed with gzip. The SDK compresses only after the server's SDK Behavior Settings answer says that it reads compressed bodies, so other servers keep getting plain requests.
+- Added the CMake option `COUNTLY_USE_ZLIB` (vcpkg feature `compression`, Conan option `with_zlib`), which links zlib for `enableRequestCompression()`. It is off by default; in a build without it the call logs a warning and requests stay plain.
+- With request compression, a client set with `setHTTPClient` gets `?content_encoding=gzip` at the end of the path and the gzip data, which contains zero bytes, as `data`: it must send all `data.size()` bytes.
 
 - Mitigated an issue where reaching the event queue threshold logged a warning that events were dropped, although they were sent.
 - Mitigated an issue where a view that was open during a device ID change without merge was ended under the new device ID.

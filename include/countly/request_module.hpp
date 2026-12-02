@@ -71,6 +71,22 @@ public:
   void setServerUrl(const std::string &url, unsigned int port, const std::string &path = std::string());
 
   /**
+   * The server the requests go to now, as "<URL>:<port><URL path>". A behavior settings fetch notes it before the
+   * request and passes it to setCompressedBodiesAccepted() with the answer.
+   */
+  std::string currentServer();
+
+  /**
+   * Tells what an SDK behavior settings answer said about gzip-compressed request bodies. Every answer replaces the
+   * one before, and an accepting answer also ends a stop caused by a refused compressed request. The answer of a
+   * server other than the current one is ignored, as is every answer without enableRequestCompression().
+   *
+   * @param accepted: whether the answer carried "gzip": true
+   * @param server: the server that answered, as currentServer() gave it before the request
+   */
+  void setCompressedBodiesAccepted(bool accepted, const std::string &server);
+
+  /**
    * Gives every queued request the app key. The caller holds the mutex it passes to processQueue().
    */
   void replaceAppKeysInQueue(const std::string &appKey);

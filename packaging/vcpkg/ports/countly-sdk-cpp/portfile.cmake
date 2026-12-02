@@ -8,6 +8,7 @@ vcpkg_from_github(
 
 vcpkg_check_features(OUT_FEATURE_OPTIONS FEATURE_OPTIONS
     FEATURES
+        compression COUNTLY_USE_ZLIB
         sqlite COUNTLY_USE_SQLITE
         sqlite COUNTLY_USE_SYSTEM_SQLITE
 )

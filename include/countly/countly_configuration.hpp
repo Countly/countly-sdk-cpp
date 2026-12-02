@@ -196,6 +196,12 @@ struct CountlyConfiguration {
    */
   bool healthCheckEnabled = true;
 
+  /**
+   * Whether request bodies are sent gzip-compressed, once the server's SDK behavior settings answer said that it
+   * reads compressed bodies. Only builds with COUNTLY_USE_ZLIB compress.
+   */
+  bool requestCompressionEnabled = false;
+
   std::string sdkBehaviorSettings;
 
   CountlyConfiguration(const std::string appKey, std::string serverUrl) {

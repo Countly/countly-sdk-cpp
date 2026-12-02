@@ -22,6 +22,12 @@
     }
   ],
   "features": {
+    "compression": {
+      "description": "Compress request bodies with gzip",
+      "dependencies": [
+        "zlib"
+      ]
+    },
     "sqlite": {
       "description": "Store events and requests in SQLite",
       "dependencies": [
