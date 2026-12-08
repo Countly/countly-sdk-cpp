@@ -2,8 +2,10 @@
 """Runs every test case of the doctest binary in a process of its own, several at a time."""
 # Most of the suite's time is spent waiting: a test that stops the SDK waits for its update loop to wake. Running the
 # cases side by side cuts the wall time without touching the tests. Each case runs in an empty folder of its own, so the
-# databases the tests write under fixed names never meet; ports are chosen by the system. A failed case's output is
-# printed whole, the others' as one line each.
+# databases the tests write under fixed names never meet; ports are chosen by the system. A case that fails beside the
+# others runs again alone, as the whole suite used to run: some cases count on the SDK's update loop not ticking while
+# they record, which a loaded machine with slow storage breaks. A case that passes alone is named in a warning; one that
+# fails alone fails the run, its output printed whole.
 #
 # usage: run_tests.py BINARY [--jobs N] [doctest options for every case]
 # Exit status: 1 when a case failed or none were found, 0 otherwise.
@@ -76,13 +78,22 @@ def main():
             print(f"{'passed' if passed else 'FAILED'} {seconds:6.1f} s  {name}", flush=True)
             if not passed:
                 failed.append((name, output))
-    for name, output in failed:
+    still_failed = []
+    for name, first_output in failed:
+        _, passed, seconds, output = run_case(binary, name, extra)
+        if passed:
+            print(f"::warning::Test case failed beside the others and passed alone in {seconds:.1f} s: {name}")
+            continue
+        still_failed.append(name)
         print(f"::group::Output of the failed test case: {name}")
+        print(first_output)
+        print("----- run again alone -----")
         print(output)
         print("::endgroup::")
-        print(f"::error::Test case failed: {name}")
-    print(f"{len(names) - len(failed)} of {len(names)} test cases passed in {time.monotonic() - started:.0f} s")
-    return 1 if failed else 0
+        print(f"::error::Test case failed, also alone: {name}")
+    print(f"{len(names) - len(still_failed)} of {len(names)} test cases passed in {time.monotonic() - started:.0f} s"
+          f" ({len(failed) - len(still_failed)} only when run alone)")
+    return 1 if still_failed else 0
 
 
 if __name__ == "__main__":
