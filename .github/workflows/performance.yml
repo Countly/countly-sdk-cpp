@@ -26,7 +26,6 @@ on:
   pull_request:
     branches:
       - master
-      - staging
   push:
     branches:
       - master
