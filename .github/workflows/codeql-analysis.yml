@@ -5,6 +5,17 @@ on:
     branches: [ master, staging ]
   pull_request:
     branches: [ master, staging ]
+    # the benchmarks are analyzed on pushes and every week; performance.yml stays in, the actions analysis reads it
+    paths-ignore:
+      - "benchmarks/**"
+      - "**.md"
+      - ".github/scripts/perf_report.py"
+      - ".github/scripts/perf_gate.sh"
+      - ".github/scripts/benchmark_results.py"
+      - ".github/scripts/benchmark_rounds.sh"
+      - ".github/scripts/size_results.py"
+      - ".github/scripts/sanitizer_report.py"
+      - ".github/scripts/launch_rounds.py"
   schedule:
     - cron: '23 3 * * 1'
 
