@@ -30,16 +30,16 @@ const int FULL_QUEUE = 1000;
  * @param body: the timed calls
  */
 void measure(const std::string &name, int calls, bool calling_thread, const std::function<void()> &prepare, const std::function<void()> &cleanup, const std::function<void()> &body) {
-  bench::InstructionCounter instructions;
-  const bool counts_instructions = calling_thread && instructions.available();
+  const int counter = bench::instructions::startCounting();
+  const bool counts_instructions = calling_thread && bench::instructions::countedSoFar(counter) > 0;
   const int iterations = bench::iterations();
   for (int iteration = 0; iteration < iterations; iteration++) {
     prepare();
     bench::pause(50);
     const uint64_t start = bench::nanoseconds();
-    const uint64_t instructions_start = instructions.count();
+    const uint64_t instructions_start = bench::instructions::countedSoFar(counter);
     body();
-    const uint64_t instructions_end = instructions.count();
+    const uint64_t instructions_end = bench::instructions::countedSoFar(counter);
     const uint64_t end = bench::nanoseconds();
     bench::settle();
     cleanup();
@@ -49,6 +49,7 @@ void measure(const std::string &name, int calls, bool calling_thread, const std:
     }
     bench::emit("COUNTLY_BENCH", fields);
   }
+  bench::instructions::stopCounting(counter);
   if (!calling_thread || !bench::allocations::available()) {
     return;
   }

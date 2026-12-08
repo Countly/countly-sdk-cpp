@@ -152,55 +152,27 @@ long stop();
 namespace instructions {
 
 /**
- * Opens the calling thread's instruction counter.
+ * Starts counting the calling thread's instructions.
  *
- * @return its descriptor, -1 where there is none
+ * @return the counter, -1 where there is none
  */
-int open();
+int startCounting();
 
 /**
- * Closes a counter open() opened.
+ * Stops a counter startCounting() started.
  *
- * @param descriptor: the counter, or -1
+ * @param counter: the counter, or -1
  */
-void close(int descriptor);
+void stopCounting(int counter);
 
 /**
- * Reads a counter.
+ * The instructions a counter counted so far.
  *
- * @param descriptor: the counter, or -1
- * @return the instructions retired since it was opened, 0 when it cannot be read
+ * @param counter: the counter, or -1
+ * @return the count, 0 when there is none
  */
-uint64_t count(int descriptor);
+uint64_t countedSoFar(int counter);
 } // namespace instructions
-
-/**
- * The calling thread's instruction counter, open while the object lives.
- */
-class InstructionCounter {
-public:
-  InstructionCounter();
-  ~InstructionCounter();
-  InstructionCounter(const InstructionCounter &) = delete;
-  InstructionCounter &operator=(const InstructionCounter &) = delete;
-
-  /**
-   * Whether the counter works on this machine.
-   *
-   * @return true when count() returns counts
-   */
-  bool available() const;
-
-  /**
-   * The instructions retired since the counter was opened.
-   *
-   * @return the count, 0 when not available
-   */
-  uint64_t count() const;
-
-private:
-  int descriptor;
-};
 
 /**
  * Prints one result line, "<tag> <json>", and flushes it.

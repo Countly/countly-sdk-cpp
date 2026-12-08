@@ -321,14 +321,6 @@ long stop() {
 }
 } // namespace allocations
 
-InstructionCounter::InstructionCounter() : descriptor(instructions::open()) {}
-
-InstructionCounter::~InstructionCounter() { instructions::close(descriptor); }
-
-bool InstructionCounter::available() const { return count() > 0; }
-
-uint64_t InstructionCounter::count() const { return instructions::count(descriptor); }
-
 void emit(const std::string &tag, const nlohmann::json &fields) { std::cout << tag << ' ' << fields.dump() << std::endl; }
 
 void pause(int milliseconds) { std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds)); }
