@@ -1,0 +1,637 @@
+# What the SDK costs the apps it ships in, measured on every pull request into master against its base branch. The
+# jobs take about an hour, so pull requests into staging do not run them. Every job runs on ubuntu-24.04.
+#
+# Size: the release shared library as the default build makes it (no SQLite, libcurl and OpenSSL from the system) with
+# every symbol stripped, and its code, read-only data, writable data, unwind tables, functions and classes. Exact counts:
+# growth past SIZE_ALLOWANCE percent fails the job unless the pull request carries the performance-approved label, read
+# when the job runs, so re-running it after adding the label is enough.
+# Work and call cost: the benchmarks in benchmarks/, built against the base SDK and against the head SDK and run
+# interleaved (base, head, then head, base, for ROUNDS rounds), so both see the same machine and the same minute. Work
+# counts (rows written to the SQLite store and their bytes, requests queued and sent, per scenario) are exact and must
+# match in every round: any increase fails like size. Call cost (time per call, allocations per call, and the CPU
+# instructions per call where the machine counts them) is reported only. The base build takes the head's benchmarks
+# and the base branch's SDK; when they do not build (a new benchmark for an API the base lacks), the head runs alone.
+# App impact: a desktop app with APP_SCREENS screens built without the SDK and with it, launched in turns and measured
+# to its first screen, also with 1000 requests stored from a long time offline. Report only, on pull requests that
+# change the app or its scripts, and on master pushes for the history.
+# Hygiene: the benchmarks under Thread Sanitizer and under AddressSanitizer with LeakSanitizer, twice for each side. A
+# report that every head run prints and no base run does fails like the others.
+# History: every push to master measures the head alone and adds it to the chart on the gh-pages branch. Pull requests
+# run the same step without pushing, so a broken history step shows before the merge.
+# The reports go to the job summaries and to one comment on the pull request, in the order every Countly SDK uses.
+# .github/scripts/perf_report.py, which compares the results, is the same in every SDK repository.
+name: Performance
+
+on:
+  pull_request:
+    branches:
+      - master
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # a newer push to a pull request replaces its run; master runs queue, so every merge reaches the history
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  APT_OPTS: -o Acquire::Retries=2 -o Acquire::http::Timeout=10
+  SIZE_ALLOWANCE: 2
+  ROUNDS: 8
+  WORK_ROUNDS: 2
+  BENCH_ITERATIONS: 10
+  APP_SCREENS: 1000
+  LAUNCH_ROUNDS: 30
+  HISTORY_ROUNDS: 3
+
+jobs:
+  changes:
+    name: Changed files
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      app-impact: ${{ steps.files.outputs.app-impact }}
+    steps:
+      - name: Check out the SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      # The first parent of the merge commit is the base, so this lists what the pull request changes.
+      - name: Find what the pull request changes
+        id: files
+        run: |
+          if git diff --name-only HEAD^1 HEAD | grep -qE '^(benchmarks/launch_app/|\.github/scripts/(launch_rounds\.py|benchmark_results\.py|perf_report\.py)$|\.github/workflows/performance\.yml$)'; then
+            echo "app-impact=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "app-impact=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  size:
+    name: Size
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      report: ${{ steps.report.outputs.report }}
+    steps:
+      - name: Check out the SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get $APT_OPTS update
+          sudo apt-get $APT_OPTS install -y --no-install-recommends libcurl4-openssl-dev libssl-dev
+
+      # The first parent of the pull request's merge commit is the base branch it merges into.
+      - name: Check out the base
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
+          git -C "$RUNNER_TEMP/base" submodule update --init --recursive --depth 1
+
+      # Source paths are mapped to ".", so that both builds compare byte for byte though their folders differ.
+      - name: Build the head and base libraries
+        run: |
+          for side in head base; do
+            source=$GITHUB_WORKSPACE
+            if [ "$side" = base ]; then source=$RUNNER_TEMP/base; fi
+            cmake -S "$source" -B "$RUNNER_TEMP/size-$side" -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_CXX_FLAGS="-ffile-prefix-map=$source=." > /dev/null
+            cmake --build "$RUNNER_TEMP/size-$side" --target countly -j "$(nproc)"
+          done
+
+      - name: Measure both
+        run: |
+          for side in head base; do
+            python3 .github/scripts/size_results.py --out "$RUNNER_TEMP/size-$side.json" \
+              sdk="$(readlink -f "$RUNNER_TEMP/size-$side/libcountly.so")"
+          done
+
+      - name: Report
+        id: report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          status=0
+          python3 .github/scripts/perf_report.py --base "$RUNNER_TEMP/size-base.json" --head "$RUNNER_TEMP/size-head.json" \
+            --title "Size of the release library (Linux x86_64 shared library, stripped)" --allowance "$SIZE_ALLOWANCE" --gate \
+            > "$RUNNER_TEMP/size.md" || status=$?
+          cat "$RUNNER_TEMP/size.md" >> "$GITHUB_STEP_SUMMARY"
+          delimiter="EOF_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+          { echo "report<<$delimiter"; cat "$RUNNER_TEMP/size.md"; echo "$delimiter"; } >> "$GITHUB_OUTPUT"
+          verdict="Within the ${SIZE_ALLOWANCE}% allowance"
+          if [ "$status" -eq 1 ]; then
+            verdict="$(grep -c 'over the' "$RUNNER_TEMP/size.md") failed: grew past the ${SIZE_ALLOWANCE}% allowance"
+          fi
+          mkdir -p "$RUNNER_TEMP/ci-report-size"
+          { printf 'Size\n%s\n' "$verdict"; tail -n +3 "$RUNNER_TEMP/size.md"; } > "$RUNNER_TEMP/ci-report-size/report.md"
+          bash .github/scripts/perf_gate.sh Size "$status"
+
+      - name: Upload the CI report fragment
+        if: ${{ !cancelled() && steps.report.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-size
+          path: ${{ runner.temp }}/ci-report-size
+          if-no-files-found: ignore
+
+      - name: Fail on growth past the allowance
+        if: steps.report.outputs.failed == 'true'
+        run: exit 1
+
+  benchmarks:
+    name: Work and call cost
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      work: ${{ steps.report.outputs.work }}
+      timing: ${{ steps.report.outputs.timing }}
+    steps:
+      - name: Check out the SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get $APT_OPTS update
+          sudo apt-get $APT_OPTS install -y --no-install-recommends libssl-dev
+
+      # Ubuntu lets no process read performance counters by default; hosted runners may have none to read.
+      - name: Allow reading the instruction counter
+        run: sudo sysctl -w kernel.perf_event_paranoid=1
+
+      - name: Build the head benchmarks
+        run: |
+          cmake -S benchmarks -B "$RUNNER_TEMP/bench-head" > /dev/null
+          cmake --build "$RUNNER_TEMP/bench-head" -j "$(nproc)"
+
+      # The head's benchmarks with the base branch's SDK, the first parent of the merge commit, so only the SDK differs.
+      - name: Build the base benchmarks
+        id: base
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
+          git -C "$RUNNER_TEMP/base" submodule update --init --recursive --depth 1
+          if cmake -S benchmarks -B "$RUNNER_TEMP/bench-base" -DCOUNTLY_SDK_PATH="$RUNNER_TEMP/base" > /dev/null &&
+            cmake --build "$RUNNER_TEMP/bench-base" -j "$(nproc)"; then
+            echo "build=$RUNNER_TEMP/bench-base/countly-benchmarks" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=Work and call cost::The head's benchmarks do not build against the base SDK, so the head runs alone."
+            echo "build=-" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run base and head interleaved
+        env:
+          BASE_BUILD: ${{ steps.base.outputs.build }}
+        run: |
+          bash .github/scripts/benchmark_rounds.sh "$BASE_BUILD" "$RUNNER_TEMP/bench-head/countly-benchmarks" \
+            "$RUNNER_TEMP/rounds" "$ROUNDS"
+
+      - name: Report
+        id: report
+        env:
+          BASE_BUILD: ${{ steps.base.outputs.build }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          tmp=$RUNNER_TEMP
+          python3 .github/scripts/benchmark_results.py "$tmp/rounds/head" "$tmp/head"
+          work_status=0
+          if [ "$BASE_BUILD" = "-" ]; then
+            python3 .github/scripts/perf_report.py --head "$tmp/head-work.json" --title "Work per scenario (head alone)" > "$tmp/work.md"
+            python3 .github/scripts/perf_report.py --head "$tmp/head-timing.json" \
+              --title "Call cost on ubuntu-24.04 (head alone: its benchmarks do not build against the base SDK)" > "$tmp/timing.md"
+          else
+            python3 .github/scripts/benchmark_results.py "$tmp/rounds/base" "$tmp/base"
+            python3 .github/scripts/perf_report.py --base "$tmp/base-work.json" --head "$tmp/head-work.json" \
+              --title "Work per scenario (exact, any increase fails)" --allowance 0 --gate > "$tmp/work.md" || work_status=$?
+            python3 .github/scripts/perf_report.py --base "$tmp/base-timing.json" --head "$tmp/head-timing.json" \
+              --title "Call cost on ubuntu-24.04 (report only, $ROUNDS rounds)" > "$tmp/timing.md"
+          fi
+          if [ "$work_status" -gt 1 ]; then exit "$work_status"; fi
+          unstable=$(cat "$tmp/head-unstable.txt" "$tmp/base-unstable.txt" 2>/dev/null || true)
+          changed=$(grep -E '^\| ' "$tmp/work.md" | tail -n +3 | grep -vc '| same |$' || true)
+          fold=false
+          if [ "$BASE_BUILD" != "-" ] && [ "$changed" -eq 0 ]; then fold=true; fi
+          {
+            sed -n '/^| /q;p' "$tmp/work.md"
+            printf 'Rows written to the SQLite store and requests queued; bytes are those of their text, percent-encoding undone and each run of digits, hexadecimal address or UUID counted as one byte, so timestamps, durations and generated IDs do not move them. This SDK has no feedback, content, APM, attribution or push feature, so those scenarios are left out.\n\n'
+            if [ "$fold" = true ]; then printf '<details><summary>Every count</summary>\n\n'; fi
+            sed -n '/^| /,$p' "$tmp/work.md"
+            if [ "$fold" = true ]; then printf '\n</details>\n'; fi
+            if [ -n "$unstable" ]; then
+              printf '\nThese counts varied between rounds, so they are left out:\n\n%s\n' "$(sed 's/^/- /' <<< "$unstable")"
+            fi
+          } > "$tmp/work-section.md"
+          if ! grep -q '\.instructions"' "$tmp/head-timing.json"; then
+            printf '\nThis runner does not let a process count CPU instructions, so time and allocations are reported.\n' >> "$tmp/timing.md"
+          fi
+          cat "$tmp/work-section.md" "$tmp/timing.md" >> "$GITHUB_STEP_SUMMARY"
+          for name in work timing; do
+            file="$tmp/$name.md"
+            if [ "$name" = work ]; then file="$tmp/work-section.md"; fi
+            delimiter="EOF_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+            { echo "$name<<$delimiter"; cat "$file"; echo "$delimiter"; } >> "$GITHUB_OUTPUT"
+          done
+          verdict="Every count the same as the base's"
+          if [ "$work_status" -eq 1 ]; then
+            verdict="$(grep -c 'over the' "$tmp/work.md") failed: counts above the base's"
+          elif [ "$changed" -gt 0 ]; then
+            verdict="$changed counts changed, none above the base's"
+          fi
+          mkdir -p "$tmp/ci-report-work" "$tmp/ci-report-timing"
+          { printf 'Work\n%s\n' "$verdict"; tail -n +3 "$tmp/work-section.md"; } > "$tmp/ci-report-work/report.md"
+          slower=$(grep -c '| slower |$' "$tmp/timing.md" || true)
+          { printf 'Call cost\n%s clearly slower, report only\n' "$slower"; tail -n +3 "$tmp/timing.md"; } > "$tmp/ci-report-timing/report.md"
+          python3 -c 'import json, sys; json.dump(json.load(open(sys.argv[1])) + json.load(open(sys.argv[2])), open(sys.argv[3], "w"))' \
+            "$tmp/head-work.json" "$tmp/head-timing.json" "$tmp/head-all.json"
+          python3 .github/scripts/perf_report.py --head "$tmp/head-all.json" --title "History" --history "$tmp/history.json" > /dev/null
+          bash .github/scripts/perf_gate.sh Work "$work_status"
+
+      - name: Upload the work fragment
+        if: ${{ !cancelled() && steps.report.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-work
+          path: ${{ runner.temp }}/ci-report-work
+          if-no-files-found: ignore
+
+      - name: Upload the call cost fragment
+        if: ${{ !cancelled() && steps.report.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-timing
+          path: ${{ runner.temp }}/ci-report-timing
+          if-no-files-found: ignore
+
+      - name: Upload the benchmark rounds
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark-rounds
+          path: ${{ runner.temp }}/rounds
+          if-no-files-found: warn
+
+      # The history step without the push: proves on the pull request that the master push can store its results.
+      - name: Prepare the gh-pages branch
+        run: |
+          if ! git fetch --depth=1 origin gh-pages:gh-pages; then
+            empty_tree=$(git hash-object -t tree /dev/null)
+            git branch gh-pages "$(git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit-tree "$empty_tree" -m 'Benchmark history')"
+          fi
+
+      - name: Store the history (dry run)
+        uses: benchmark-action/github-action-benchmark@4322e5726e6334590d251fc4f92bec0efafc45dc # v1.22.2
+        with:
+          name: Countly C++ SDK
+          tool: customSmallerIsBetter
+          output-file-path: ${{ runner.temp }}/history.json
+          auto-push: false
+          skip-fetch-gh-pages: true
+          fail-on-alert: false
+          comment-on-alert: false
+
+      - name: Fail on a count above the base's
+        if: steps.report.outputs.failed == 'true'
+        run: exit 1
+
+  app-impact:
+    name: App impact
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.app-impact == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      report: ${{ steps.report.outputs.report }}
+    steps:
+      - name: Check out the SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get $APT_OPTS update
+          sudo apt-get $APT_OPTS install -y --no-install-recommends libcurl4-openssl-dev libssl-dev
+
+      - name: Build the app without the SDK, with it, and with it and no connection
+        run: |
+          cmake -S benchmarks/launch_app -B "$RUNNER_TEMP/launch" -DAPP_SCREENS="$APP_SCREENS" > /dev/null
+          cmake --build "$RUNNER_TEMP/launch" -j "$(nproc)"
+          mkdir -p "$RUNNER_TEMP/apps"
+          for build in none sdk fullqueue; do
+            strip --strip-all -o "$RUNNER_TEMP/apps/$build" "$RUNNER_TEMP/launch/launch-$build"
+          done
+
+      - name: Launch them in turns
+        run: |
+          python3 .github/scripts/launch_rounds.py "$RUNNER_TEMP/launch-out" "$LAUNCH_ROUNDS" none="$RUNNER_TEMP/apps/none" \
+            head="$RUNNER_TEMP/apps/sdk" fullqueue="$RUNNER_TEMP/apps/fullqueue"
+
+      - name: Report
+        id: report
+        run: |
+          tmp=$RUNNER_TEMP
+          for build in none head fullqueue; do
+            python3 .github/scripts/benchmark_results.py "$tmp/launch-out/$build" "$tmp/launch-$build"
+          done
+          # Without the SDK there is no queue, so the same launches stand for both scenarios on that side.
+          python3 - "$tmp" <<'PY'
+          import json, os, sys
+          tmp = sys.argv[1]
+          def load(build):
+              return json.load(open(f"{tmp}/launch-{build}-timing.json"))
+          def binary(name):
+              size = os.path.getsize(f"{tmp}/apps/{name}")
+              return {"metric": "app.binary_bytes", "unit": "bytes", "better": "lower", "value": size}
+          none = [e for e in load("none") if e["metric"] != "coldStart.sdkInit"]
+          renamed = [dict(e, metric=e["metric"].replace("coldStart.", "coldStartWithFullQueue.", 1)) for e in none]
+          full = [dict(e, metric=e["metric"].replace("coldStart.", "coldStartWithFullQueue.", 1)) for e in load("fullqueue")]
+          json.dump(none + renamed + [binary("none")], open(f"{tmp}/without.json", "w"), indent=2)
+          json.dump(load("head") + full + [binary("sdk")], open(f"{tmp}/with.json", "w"), indent=2)
+          PY
+          python3 .github/scripts/perf_report.py --base "$tmp/without.json" --head "$tmp/with.json" \
+            --base-label "Without the SDK" --head-label "With the SDK" \
+            --title "What the SDK costs an app on ubuntu-24.04 ($LAUNCH_ROUNDS launches)" > "$tmp/impact-tables.md"
+          {
+            sed -n '/^| /q;p' "$tmp/impact-tables.md"
+            printf 'A desktop app with %s screens, about the size of a real one, launched to its first screen. The app starts the SDK before its first screen with every feature that runs without showing anything: automatic sessions, crash reporting, remote config, location, the view of the first screen, the SDK behavior settings and the health check, its requests answered at once. The SDK is linked statically with SQLite, libcurl and OpenSSL come from the system, and the executables are stripped. Memory is the resident size a second after the first screen.\n\n' "$APP_SCREENS"
+            sed -n '/^| /,$p' "$tmp/impact-tables.md"
+          } > "$tmp/impact.md"
+          cat "$tmp/impact.md" >> "$GITHUB_STEP_SUMMARY"
+          delimiter="EOF_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+          { echo "report<<$delimiter"; cat "$tmp/impact.md"; echo "$delimiter"; } >> "$GITHUB_OUTPUT"
+          mkdir -p "$tmp/ci-report-app-impact"
+          { printf 'App impact\nMeasured on ubuntu-24.04, report only\n'; tail -n +3 "$tmp/impact.md"; } > "$tmp/ci-report-app-impact/report.md"
+
+      - name: Upload the CI report fragment
+        if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-app-impact
+          path: ${{ runner.temp }}/ci-report-app-impact
+          if-no-files-found: ignore
+
+      - name: Upload the launches
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: launches
+          path: ${{ runner.temp }}/launch-out
+          if-no-files-found: warn
+
+  hygiene:
+    name: Hygiene
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      report: ${{ steps.report.outputs.report }}
+    env:
+      BENCH_ITERATIONS: 2
+      WORK_ROUNDS: ""
+      SANITIZER_RUN: 1
+      # every report is printed and the run goes on, so one run shows them all
+      TSAN_OPTIONS: halt_on_error=0 second_deadlock_stack=1
+      ASAN_OPTIONS: detect_leaks=1
+    steps:
+      - name: Check out the SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get $APT_OPTS update
+          sudo apt-get $APT_OPTS install -y --no-install-recommends libssl-dev
+
+      - name: Build the head and base benchmarks with each sanitizer
+        id: base
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
+          git -C "$RUNNER_TEMP/base" submodule update --init --recursive --depth 1
+          base=true
+          for sanitizer in thread address; do
+            flags="-fsanitize=$sanitizer -fno-omit-frame-pointer"
+            for side in head base; do
+              sdk=$GITHUB_WORKSPACE
+              if [ "$side" = base ]; then sdk=$RUNNER_TEMP/base; fi
+              if ! { cmake -S benchmarks -B "$RUNNER_TEMP/$sanitizer-$side" -DCOUNTLY_SDK_PATH="$sdk" -DCMAKE_BUILD_TYPE=Debug \
+                  -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=$sanitizer" > /dev/null &&
+                cmake --build "$RUNNER_TEMP/$sanitizer-$side" -j "$(nproc)"; }; then
+                if [ "$side" = head ]; then exit 1; fi
+                base=false
+              fi
+            done
+          done
+          if [ "$base" = false ]; then
+            echo "::warning title=Hygiene::The head's benchmarks do not build against the base SDK, so the head runs alone."
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+
+      - name: Run base and head twice each
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+        run: |
+          for sanitizer in thread address; do
+            base_build=-
+            if [ "$BASE" = true ]; then base_build=$RUNNER_TEMP/$sanitizer-base/countly-benchmarks; fi
+            bash .github/scripts/benchmark_rounds.sh "$base_build" "$RUNNER_TEMP/$sanitizer-head/countly-benchmarks" \
+              "$RUNNER_TEMP/$sanitizer" 2
+          done
+
+      - name: Report
+        id: report
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          tmp=$RUNNER_TEMP
+          status=0
+          for sanitizer in thread address; do
+            title="Thread safety (Thread Sanitizer)"
+            if [ "$sanitizer" = address ]; then title="Memory (AddressSanitizer and LeakSanitizer)"; fi
+            base_logs=()
+            if [ "$BASE" = true ]; then base_logs=(--base "$tmp/$sanitizer"/base/*.log); fi
+            python3 .github/scripts/sanitizer_report.py --title "$title" "${base_logs[@]}" \
+              --head "$tmp/$sanitizer"/head/*.log > "$tmp/$sanitizer.md" || status=$((status > 0 ? status : $?))
+          done
+          { printf '### Hygiene\n\n'; cat "$tmp/thread.md"; printf '\n'; cat "$tmp/address.md"; } > "$tmp/hygiene.md"
+          cat "$tmp/hygiene.md" >> "$GITHUB_STEP_SUMMARY"
+          delimiter="EOF_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+          { echo "report<<$delimiter"; cat "$tmp/hygiene.md"; echo "$delimiter"; } >> "$GITHUB_OUTPUT"
+          verdict="No sanitizer report the base does not have"
+          if [ "$status" -eq 1 ]; then
+            verdict="$(grep -c '\*\*new\*\*' "$tmp/hygiene.md") failed: sanitizer reports the base does not have"
+          fi
+          mkdir -p "$tmp/ci-report-hygiene"
+          { printf 'Hygiene\n%s\n' "$verdict"; tail -n +3 "$tmp/hygiene.md"; } > "$tmp/ci-report-hygiene/report.md"
+          bash .github/scripts/perf_gate.sh Hygiene "$status"
+
+      - name: Upload the CI report fragment
+        if: ${{ !cancelled() && steps.report.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-hygiene
+          path: ${{ runner.temp }}/ci-report-hygiene
+          if-no-files-found: ignore
+
+      - name: Upload the runs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sanitizer-runs
+          path: |
+            ${{ runner.temp }}/thread
+            ${{ runner.temp }}/address
+          if-no-files-found: warn
+
+      - name: Fail on a new report
+        if: steps.report.outputs.failed == 'true'
+        run: exit 1
+
+  history:
+    name: History
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get $APT_OPTS update
+          sudo apt-get $APT_OPTS install -y --no-install-recommends libcurl4-openssl-dev libssl-dev
+
+      - name: Allow reading the instruction counter
+        run: sudo sysctl -w kernel.perf_event_paranoid=1
+
+      - name: Build the library, the benchmarks and the app
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/size" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-ffile-prefix-map=$GITHUB_WORKSPACE=." > /dev/null
+          cmake --build "$RUNNER_TEMP/size" --target countly -j "$(nproc)"
+          cmake -S benchmarks -B "$RUNNER_TEMP/bench" > /dev/null
+          cmake --build "$RUNNER_TEMP/bench" -j "$(nproc)"
+          cmake -S benchmarks/launch_app -B "$RUNNER_TEMP/launch" -DAPP_SCREENS="$APP_SCREENS" > /dev/null
+          cmake --build "$RUNNER_TEMP/launch" -j "$(nproc)"
+          mkdir -p "$RUNNER_TEMP/apps"
+          for build in sdk fullqueue; do
+            strip --strip-all -o "$RUNNER_TEMP/apps/$build" "$RUNNER_TEMP/launch/launch-$build"
+          done
+
+      - name: Run the benchmarks and the launches
+        run: |
+          bash .github/scripts/benchmark_rounds.sh - "$RUNNER_TEMP/bench/countly-benchmarks" "$RUNNER_TEMP/rounds" "$HISTORY_ROUNDS"
+          python3 .github/scripts/launch_rounds.py "$RUNNER_TEMP/launch-out" 10 head="$RUNNER_TEMP/apps/sdk" \
+            fullqueue="$RUNNER_TEMP/apps/fullqueue"
+
+      - name: Collect the results
+        run: |
+          tmp=$RUNNER_TEMP
+          python3 .github/scripts/size_results.py --out "$tmp/size.json" sdk="$(readlink -f "$tmp/size/libcountly.so")"
+          python3 .github/scripts/benchmark_results.py "$tmp/rounds/head" "$tmp/bench"
+          python3 .github/scripts/benchmark_results.py "$tmp/launch-out/head" "$tmp/launch"
+          python3 .github/scripts/benchmark_results.py "$tmp/launch-out/fullqueue" "$tmp/fullqueue"
+          python3 -c 'import json, sys; json.dump(sum((json.load(open(f)) for f in sys.argv[2:]), []), open(sys.argv[1], "w"))' \
+            "$tmp/all.json" "$tmp/size.json" "$tmp/bench-work.json" "$tmp/bench-timing.json" "$tmp/launch-timing.json"
+          python3 - "$tmp" <<'PY'
+          import json, sys
+          tmp = sys.argv[1]
+          full = [dict(e, metric=e["metric"].replace("coldStart.", "coldStartWithFullQueue.", 1))
+                  for e in json.load(open(f"{tmp}/fullqueue-timing.json"))]
+          json.dump(json.load(open(f"{tmp}/all.json")) + full, open(f"{tmp}/all.json", "w"))
+          PY
+          python3 .github/scripts/perf_report.py --head "$tmp/all.json" --title "Performance of master" \
+            --history "$tmp/history.json" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prepare the gh-pages branch
+        run: |
+          if ! git fetch --depth=1 origin gh-pages:gh-pages; then
+            empty_tree=$(git hash-object -t tree /dev/null)
+            git branch gh-pages "$(git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit-tree "$empty_tree" -m 'Benchmark history')"
+          fi
+
+      - name: Store the history
+        uses: benchmark-action/github-action-benchmark@4322e5726e6334590d251fc4f92bec0efafc45dc # v1.22.2
+        with:
+          name: Countly C++ SDK
+          tool: customSmallerIsBetter
+          output-file-path: ${{ runner.temp }}/history.json
+          github-token: ${{ github.token }}
+          auto-push: true
+          skip-fetch-gh-pages: true
+          fail-on-alert: false
+          comment-on-alert: false
+
+  comment:
+    name: Comment the performance report
+    needs: [size, benchmarks, app-impact, hygiene]
+    # A fork's or Dependabot's pull request only gets a read-only token, so its report stays in the job summaries.
+    if: >-
+      always() && github.event_name == 'pull_request' &&
+      (needs.size.outputs.report != '' || needs.benchmarks.outputs.work != '' ||
+       needs.app-impact.outputs.report != '' || needs.hygiene.outputs.report != '') &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Post or update the comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SIZE: ${{ needs.size.outputs.report }}
+          WORK: ${{ needs.benchmarks.outputs.work }}
+          TIMING: ${{ needs.benchmarks.outputs.timing }}
+          IMPACT: ${{ needs.app-impact.outputs.report }}
+          HYGIENE: ${{ needs.hygiene.outputs.report }}
+        run: |
+          body=$(printf '<!-- countly-performance -->\n%s\n\n%s\n\n%s\n\n%s\n\n%s\n' \
+            "${SIZE:-Size: not measured in this run.}" "${WORK:-Work: not measured in this run.}" \
+            "${TIMING:-Call cost: not measured in this run.}" "${IMPACT:-App impact: measured on master pushes and on pull requests that change the launch app.}" \
+            "${HYGIENE:-Hygiene: not checked in this run.}")
+          id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" --jq \
+            '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- countly-performance -->"))) | .id' | tail -n 1)
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/$REPO/issues/comments/$id" -f "body=$body" > /dev/null
+          else
+            gh api --method POST "repos/$REPO/issues/$PR/comments" -f "body=$body" > /dev/null
+          fi
