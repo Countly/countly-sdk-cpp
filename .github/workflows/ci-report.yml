@@ -10,6 +10,7 @@ on:  # zizmor: ignore[dangerous-triggers] the job reads the pull request's artif
     workflows:
       - "CodeQL"
       - "Package Managers"
+      - "Performance"
       - "Public API changelog"
       - "Public API changes"
       - "Run Tests"

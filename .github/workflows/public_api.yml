@@ -2,6 +2,18 @@ name: Public API changes
 
 on:
   pull_request:
+    # a pull request that changes only these cannot change the public API
+    paths-ignore:
+      - "benchmarks/**"
+      - "**.md"
+      - ".github/workflows/performance.yml"
+      - ".github/scripts/perf_report.py"
+      - ".github/scripts/perf_gate.sh"
+      - ".github/scripts/benchmark_results.py"
+      - ".github/scripts/benchmark_rounds.sh"
+      - ".github/scripts/size_results.py"
+      - ".github/scripts/sanitizer_report.py"
+      - ".github/scripts/launch_rounds.py"
 
 permissions:
   contents: read
