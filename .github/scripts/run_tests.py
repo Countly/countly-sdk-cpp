@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Runs every test case of the doctest binary in a process of its own, several at a time."""
 # Most of the suite's time is spent waiting: a test that stops the SDK waits for its update loop to wake. Running the
-# cases side by side cuts the wall time without touching the tests. Each case runs in an empty folder of its own, so the
-# databases the tests write under fixed names never meet; ports are chosen by the system. A case that fails beside the
+# cases side by side cuts the wall time without touching the tests. Each case runs in an empty folder of its own beside
+# the binary, so the databases the tests write under fixed names never meet, on the disk the tests always used: on
+# Windows runners the system's temporary folder is on a slower disk, where some cases fail even alone. Ports are chosen
+# by the system. A case that fails beside the
 # others runs again alone, as the whole suite used to run: some cases count on the SDK's update loop not ticking while
 # they record, which a loaded machine with slow storage breaks. A case that passes alone is named in a warning; one that
 # fails alone fails the run, its output printed whole.
@@ -44,8 +46,10 @@ def escaped(name):
 
 
 def run_case(binary, name, extra):
-    """Runs one test case in a folder of its own; returns (name, passed, seconds, output)."""
-    folder = tempfile.mkdtemp(prefix="countly-test-")
+    """Runs one test case in a folder of its own beside the binary; returns (name, passed, seconds, output)."""
+    runs = os.path.join(os.path.dirname(binary), "test-runs")
+    os.makedirs(runs, exist_ok=True)
+    folder = tempfile.mkdtemp(prefix="case-", dir=runs)
     started = time.monotonic()
     try:
         result = subprocess.run([binary, f"--test-case={escaped(name)}", "--no-colors=true", *extra], cwd=folder,
