@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Runs every test case of the doctest binary in a process of its own, several at a time."""
+# Most of the suite's time is spent waiting: a test that stops the SDK waits for its update loop to wake. Running the
+# cases side by side cuts the wall time without touching the tests. Each case runs in an empty folder of its own, so the
+# databases the tests write under fixed names never meet; ports are chosen by the system. A failed case's output is
+# printed whole, the others' as one line each.
+#
+# usage: run_tests.py BINARY [--jobs N] [doctest options for every case]
+# Exit status: 1 when a case failed or none were found, 0 otherwise.
+
+import argparse
+import concurrent.futures
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+RULE = "=" * 79
+
+
+def list_cases(binary, extra):
+    """The names of the binary's test cases, in the order doctest lists them, each once."""
+    output = subprocess.run([binary, "--list-test-cases", "--no-colors=true", *extra], check=True,
+                            capture_output=True, text=True).stdout
+    lines = output.splitlines()
+    heading = next((index for index, line in enumerate(lines) if "listing all test case names" in line), None)
+    rules = [index for index, line in enumerate(lines) if line.rstrip() == RULE and heading is not None and index > heading]
+    if len(rules) < 2:
+        sys.exit(f"run_tests: no test case list in the output of {binary}:\n{output}")
+    names = []
+    for name in lines[rules[0] + 1:rules[1]]:
+        if name not in names:
+            names.append(name)
+    return names
+
+
+def escaped(name):
+    """The name as a doctest filter, whose commas and backslashes must be escaped."""
+    return name.replace("\\", "\\\\").replace(",", "\\,")
+
+
+def run_case(binary, name, extra):
+    """Runs one test case in a folder of its own; returns (name, passed, seconds, output)."""
+    folder = tempfile.mkdtemp(prefix="countly-test-")
+    started = time.monotonic()
+    try:
+        result = subprocess.run([binary, f"--test-case={escaped(name)}", "--no-colors=true", *extra], cwd=folder,
+                                capture_output=True, text=True, errors="replace")
+        output = result.stdout + result.stderr
+        passed = result.returncode == 0 and "test cases: 0 " not in output
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return name, passed, time.monotonic() - started, output
+
+
+def main():
+    """Lists the cases, runs them side by side and reports."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", help="the doctest test binary")
+    parser.add_argument("--jobs", type=int, default=2 * (os.cpu_count() or 2), help="cases run at the same time")
+    args, extra = parser.parse_known_args()
+    binary = os.path.abspath(args.binary)
+    names = list_cases(binary, extra)
+    if not names:
+        print("run_tests: no test cases found")
+        return 1
+    print(f"Running {len(names)} test cases, {args.jobs} at a time", flush=True)
+    started = time.monotonic()
+    failed = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        futures = [pool.submit(run_case, binary, name, extra) for name in names]
+        for future in concurrent.futures.as_completed(futures):
+            name, passed, seconds, output = future.result()
+            print(f"{'passed' if passed else 'FAILED'} {seconds:6.1f} s  {name}", flush=True)
+            if not passed:
+                failed.append((name, output))
+    for name, output in failed:
+        print(f"::group::Output of the failed test case: {name}")
+        print(output)
+        print("::endgroup::")
+        print(f"::error::Test case failed: {name}")
+    print(f"{len(names) - len(failed)} of {len(names)} test cases passed in {time.monotonic() - started:.0f} s")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

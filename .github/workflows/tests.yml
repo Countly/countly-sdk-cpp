@@ -5,6 +5,18 @@ on:
     branches: [master, staging]
   pull_request:
     branches: [master, staging]
+    # a pull request that changes only these cannot change what the tests see
+    paths-ignore:
+      - "benchmarks/**"
+      - "**.md"
+      - ".github/workflows/performance.yml"
+      - ".github/scripts/perf_report.py"
+      - ".github/scripts/perf_gate.sh"
+      - ".github/scripts/benchmark_results.py"
+      - ".github/scripts/benchmark_rounds.sh"
+      - ".github/scripts/size_results.py"
+      - ".github/scripts/sanitizer_report.py"
+      - ".github/scripts/launch_rounds.py"
   workflow_dispatch:
 
 # A new push to the same branch/PR cancels the still-running previous run.
@@ -57,9 +69,9 @@ jobs:
         shell: bash
         run: |
           if [ -f build/Release/countly-tests.exe ]; then
-            ./build/Release/countly-tests.exe
+            python .github/scripts/run_tests.py build/Release/countly-tests.exe
           else
-            ./build/countly-tests
+            python3 .github/scripts/run_tests.py build/countly-tests
           fi
 
   # ──────────────────────────────────────────────
@@ -136,7 +148,7 @@ jobs:
         run: cmake --build build -j 4
 
       - name: Run tests
-        run: ./build/countly-tests
+        run: python3 .github/scripts/run_tests.py build/countly-tests
 
   # ──────────────────────────────────────────────
   # Native crash capture with Breakpad on Windows (MSVC).
@@ -159,7 +171,7 @@ jobs:
         run: cmake --build build --config Release -j 4
 
       - name: Run tests
-        run: ./build/Release/countly-tests.exe
+        run: python .github/scripts/run_tests.py build/Release/countly-tests.exe
 
   # ──────────────────────────────────────────────
   # Oldest supported CMake (3.13, as documented).
@@ -194,7 +206,7 @@ jobs:
           cmake --build build -j 4
 
       - name: Run tests
-        run: ./build/countly-tests
+        run: python3 .github/scripts/run_tests.py build/countly-tests
 
   # ──────────────────────────────────────────────
   # Installed SDK: an app that sees only the install
@@ -371,7 +383,7 @@ jobs:
           cmake --build build -j 4
 
       - name: Run the tests
-        run: ./build/countly-tests
+        run: python3 .github/scripts/run_tests.py build/countly-tests
 
       - name: Write the coverage summary
         run: |
