@@ -138,11 +138,19 @@ static void storageModuleNotInitialized(std::shared_ptr<StorageModuleBase> stora
 }
 
 static void decodeURL(std::string &encoded) {
-  for (auto percent_index = encoded.find('%'); percent_index != std::string::npos; percent_index = encoded.find('%', percent_index + 1)) {
-    std::string hex_string = encoded.substr(percent_index + 1, 2);
-    char value = std::strtol(hex_string.c_str(), nullptr, 16);
-    encoded.replace(percent_index, 3, std::string(1, value));
+  // one pass into a new string: replacing each escape in place moves the rest of a multi-megabyte request every time
+  std::string decoded;
+  decoded.reserve(encoded.size());
+  for (size_t index = 0; index < encoded.size(); index++) {
+    if (encoded[index] != '%') {
+      decoded.push_back(encoded[index]);
+      continue;
+    }
+    const std::string hex_string = encoded.substr(index + 1, 2);
+    decoded.push_back(static_cast<char>(std::strtol(hex_string.c_str(), nullptr, 16)));
+    index += hex_string.size();
   }
+  encoded.swap(decoded);
 }
 
 static long long getUnixTimestamp() {
