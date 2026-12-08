@@ -18,7 +18,7 @@ set(COUNTLY_BUILD_SAMPLE OFF CACHE BOOL "" FORCE)
 add_subdirectory(${COUNTLY_SDK_PATH} sdk)
 target_compile_definitions(countly PRIVATE SQLITE_ENABLE_PREUPDATE_HOOK)
 
-add_executable(countly-benchmarks main.cpp support.cpp work_counts.cpp call_cost.cpp)
+add_executable(countly-benchmarks main.cpp support.cpp instruction_counter.cpp work_counts.cpp call_cost.cpp)
 target_include_directories(countly-benchmarks PRIVATE ${COUNTLY_SDK_PATH}/vendor/sqlite3)
 target_compile_definitions(countly-benchmarks PRIVATE SQLITE_ENABLE_PREUPDATE_HOOK)
 target_link_libraries(countly-benchmarks countly)

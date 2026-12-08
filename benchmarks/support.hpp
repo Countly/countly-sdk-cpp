@@ -145,8 +145,37 @@ long stop();
 } // namespace allocations
 
 /**
- * Counts the CPU instructions the calling thread retires in user space, where the machine lets a process read its
- * performance counters (Linux with perf events; not on most virtual machines).
+ * The calling thread's count of CPU instructions retired in user space, where the machine lets a process read its
+ * performance counters (Linux with perf events; not on most virtual machines). Implemented per platform in
+ * instruction_counter.cpp.
+ */
+namespace instructions {
+
+/**
+ * Opens the calling thread's instruction counter.
+ *
+ * @return its descriptor, -1 where there is none
+ */
+int open();
+
+/**
+ * Closes a counter open() opened.
+ *
+ * @param descriptor: the counter, or -1
+ */
+void close(int descriptor);
+
+/**
+ * Reads a counter.
+ *
+ * @param descriptor: the counter, or -1
+ * @return the instructions retired since it was opened, 0 when it cannot be read
+ */
+uint64_t count(int descriptor);
+} // namespace instructions
+
+/**
+ * The calling thread's instruction counter, open while the object lives.
  */
 class InstructionCounter {
 public:
@@ -158,7 +187,7 @@ public:
   /**
    * Whether the counter works on this machine.
    *
-   * @return true when read() returns counts
+   * @return true when count() returns counts
    */
   bool available() const;
 
@@ -167,7 +196,7 @@ public:
    *
    * @return the count, 0 when not available
    */
-  uint64_t read() const;
+  uint64_t count() const;
 
 private:
   int descriptor;

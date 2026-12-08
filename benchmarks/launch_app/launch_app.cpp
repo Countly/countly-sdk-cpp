@@ -50,8 +50,11 @@ long statusKilobytes(const std::string &key) {
 cly::HTTPResponse answer(bool use_post, const std::string &url, const std::string &data) {
   (void)use_post;
   cly::HTTPResponse response;
+#if defined(FULL_QUEUE)
+  (void)url;
+  (void)data;
   response.success = false;
-#if !defined(FULL_QUEUE)
+#else
   response.success = true;
   response.status_code = 200;
   if (url.find("/o/sdk") != std::string::npos && data.find("method=rc") != std::string::npos) {
@@ -62,9 +65,6 @@ cly::HTTPResponse answer(bool use_post, const std::string &url, const std::strin
     response.data = {{"result", "Success"}};
   }
   response.body = response.data.dump();
-#else
-  (void)url;
-  (void)data;
 #endif
   return response;
 }
@@ -75,11 +75,11 @@ cly::HTTPResponse answer(bool use_post, const std::string &url, const std::strin
  * Starts the app, shows its first screen, reports and ends.
  */
 int main(int argc, char **argv) {
-  const std::string folder = argc > 1 ? argv[1] : ".";
   const std::vector<app::Screen *> screens = app::catalog();
   double sdk_init_ms = 0;
 
 #if defined(WITH_SDK)
+  const std::string folder = argc > 1 ? argv[1] : ".";
   const auto sdk_start = std::chrono::steady_clock::now();
   cly::Countly &countly = cly::Countly::getInstance();
   countly.setHTTPClient(answer);
@@ -91,7 +91,10 @@ int main(int argc, char **argv) {
   countly.setLocation("TR", "Istanbul", "41.0082,28.9784", "");
   countly.start("launch-benchmark-app-key", "https://benchmark.invalid", 443, true);
   countly.views().openView(screens.front()->name());
-  sdk_init_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - sdk_start).count();
+  sdk_init_ms = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - sdk_start).count() / 1000.0;
+#else
+  (void)argc;
+  (void)argv;
 #endif
 
   const std::string first_screen = screens.front()->render();

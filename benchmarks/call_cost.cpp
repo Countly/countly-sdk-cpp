@@ -37,9 +37,9 @@ void measure(const std::string &name, int calls, bool calling_thread, const std:
     prepare();
     bench::pause(50);
     const uint64_t start = bench::nanoseconds();
-    const uint64_t instructions_start = instructions.read();
+    const uint64_t instructions_start = instructions.count();
     body();
-    const uint64_t instructions_end = instructions.read();
+    const uint64_t instructions_end = instructions.count();
     const uint64_t end = bench::nanoseconds();
     bench::settle();
     cleanup();

@@ -7,16 +7,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
-#include <map>
 #include <mutex>
 #include <new>
 #include <thread>
-
-#if defined(__linux__)
-#include <linux/perf_event.h>
-#include <sys/syscall.h>
-#include <unistd.h>
-#endif
 
 namespace bench {
 
@@ -25,8 +18,29 @@ namespace {
 std::atomic<bool> offline_now(false);
 std::atomic<long> delivered_count(0);
 std::atomic<long> in_flight(0);
-std::mutex answered_mutex;
-std::map<std::string, long> answered_counts;
+std::atomic<long> answered_remote_config(0);
+std::atomic<long> answered_settings(0);
+std::atomic<long> answered_health_check(0);
+std::atomic<long> answered_other(0);
+
+/**
+ * The counter of answered requests of a kind.
+ *
+ * @param kind: "rc", "sc", "hc" or anything else for the other requests
+ * @return the counter
+ */
+std::atomic<long> &answeredCounter(const std::string &kind) {
+  if (kind == "rc") {
+    return answered_remote_config;
+  }
+  if (kind == "sc") {
+    return answered_settings;
+  }
+  if (kind == "hc") {
+    return answered_health_check;
+  }
+  return answered_other;
+}
 
 /**
  * The kind of a request, from its path and its body.
@@ -70,10 +84,7 @@ cly::HTTPResponse answer(bool use_post, const std::string &url, const std::strin
     response.body = response.data.dump();
     delivered_count.fetch_add(1);
   }
-  {
-    std::lock_guard<std::mutex> lock(answered_mutex);
-    answered_counts[kind]++;
-  }
+  answeredCounter(kind).fetch_add(1);
   in_flight.fetch_sub(1);
   return response;
 }
@@ -81,9 +92,7 @@ cly::HTTPResponse answer(bool use_post, const std::string &url, const std::strin
 void setOffline(bool offline) { offline_now.store(offline); }
 
 long answered(const std::string &kind) {
-  std::lock_guard<std::mutex> lock(answered_mutex);
-  auto found = answered_counts.find(kind);
-  return found == answered_counts.end() ? 0 : found->second;
+  return answeredCounter(kind).load();
 }
 
 long delivered() { return delivered_count.load(); }
@@ -312,37 +321,13 @@ long stop() {
 }
 } // namespace allocations
 
-InstructionCounter::InstructionCounter() : descriptor(-1) {
-#if defined(__linux__)
-  perf_event_attr attributes = perf_event_attr();
-  attributes.type = PERF_TYPE_HARDWARE;
-  attributes.size = sizeof(attributes);
-  attributes.config = PERF_COUNT_HW_INSTRUCTIONS;
-  attributes.exclude_kernel = 1;
-  attributes.exclude_hv = 1;
-  descriptor = static_cast<int>(syscall(__NR_perf_event_open, &attributes, 0, -1, -1, 0));
-#endif
-}
+InstructionCounter::InstructionCounter() : descriptor(instructions::open()) {}
 
-InstructionCounter::~InstructionCounter() {
-#if defined(__linux__)
-  if (descriptor >= 0) {
-    close(descriptor);
-  }
-#endif
-}
+InstructionCounter::~InstructionCounter() { instructions::close(descriptor); }
 
-bool InstructionCounter::available() const { return descriptor >= 0 && read() > 0; }
+bool InstructionCounter::available() const { return count() > 0; }
 
-uint64_t InstructionCounter::read() const {
-  uint64_t value = 0;
-#if defined(__linux__)
-  if (descriptor >= 0 && ::read(descriptor, &value, sizeof(value)) != static_cast<ssize_t>(sizeof(value))) {
-    value = 0;
-  }
-#endif
-  return value;
-}
+uint64_t InstructionCounter::count() const { return instructions::count(descriptor); }
 
 void emit(const std::string &tag, const nlohmann::json &fields) { std::cout << tag << ' ' << fields.dump() << std::endl; }
 
@@ -416,8 +401,8 @@ void queueRequests(cly::Countly &countly, int count, const std::string &label) {
 
 int iterations() {
   const char *value = std::getenv("BENCH_ITERATIONS"); // Flawfinder: ignore
-  const int parsed = value != nullptr ? std::atoi(value) : 0;
-  return parsed > 1 ? parsed : 10;
+  const long parsed = value != nullptr ? std::strtol(value, nullptr, 10) : 0;
+  return parsed > 1 && parsed <= 1000 ? static_cast<int>(parsed) : 10;
 }
 
 } // namespace bench
