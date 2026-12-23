@@ -3,28 +3,94 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to announce
+        required: true
 permissions:
   contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      RELEASE_URL: ${{ github.event.release.html_url || format('{0}/{1}/releases/tag/{2}', github.server_url, github.repository, inputs.tag) }}
+      # The full tag ref, as GitHub shows a branch of the same name for a bare tag name.
+      CHANGELOG_URL: ${{ github.server_url }}/${{ github.repository }}/blob/refs/tags/${{ github.event.release.tag_name || inputs.tag }}/CHANGELOG.md
     steps:
-      # A manual run announces the latest release again
-      - name: Find the release to announce
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
+      # GitHub passes a typed tag on with its spaces, which would break the checkout or the links.
+      - name: Check the typed tag
         run: |
-          if [ -z "$TAG" ]; then
-            TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          if [[ "$TAG" =~ [[:space:]] ]]; then
+            echo "::error::The tag has a space in it. Start the run again without it."
+            exit 1
           fi
-          {
-            echo "RELEASE_TAG=$TAG"
-            echo "RELEASE_URL=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url)"
-            echo "RELEASE_BODY<<COUNTLY_RELEASE_BODY_END"
-            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body
-            echo "COUNTLY_RELEASE_BODY_END"
-          } >> "$GITHUB_ENV"
+      - name: Check out the released tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A full tag ref, as a bare name checks out a branch of the same name instead.
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      # The notice carries the CHANGELOG.md section of the tag, so it keeps the changelog format whatever is typed into the release form.
+      - name: Read the changelog section of the tag
+        id: notes
+        shell: python
+        env:
+          RELEASE_BODY: ${{ github.event.release.body }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import os, re, secrets, subprocess
+
+          # Slack caps a message text block at 3000 characters, and the Discord action cuts its text at 2048.
+          # The rest is room for the text around the notes.
+          SLACK_LIMIT = 2800
+          DISCORD_LIMIT = 1750
+
+
+          def clip(notes, limit, tail):
+              """The notes cut after the last whole line that fits in limit characters together with tail, which then ends them; notes that fit are returned unchanged."""
+              if len(notes) <= limit:
+                  return notes
+              kept = []
+              size = len(tail)
+              for line in notes.split("\n"):
+                  if size + len(line) + 1 > limit:
+                      break
+                  kept.append(line)
+                  size += len(line) + 1
+              return "\n".join(kept).rstrip() + "\n" + tail
+
+
+          def release_body(tag):
+              """The text of the tag's GitHub release. Only a release event carries it, so a manual run asks GitHub."""
+              if os.environ["GITHUB_EVENT_NAME"] == "release":
+                  return os.environ["RELEASE_BODY"]
+              command = ["gh", "release", "view", tag, "--repo", os.environ["GITHUB_REPOSITORY"], "--json", "body", "--jq", ".body"]
+              return subprocess.run(command, check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout
+
+
+          tag = os.environ["TAG"]
+          changelog = ""
+          if os.path.exists("CHANGELOG.md"):
+              with open("CHANGELOG.md", encoding="utf-8") as handle:
+                  changelog = handle.read().replace("\r\n", "\n")
+          match = re.search(rf"^## {re.escape(tag)}[ \t]*$(.*?)(?=^## |\Z)", changelog, re.MULTILINE | re.DOTALL)
+          notes = match.group(1).strip() if match else ""
+          link = os.environ["CHANGELOG_URL"]
+          if not notes:
+              print(f'::warning::CHANGELOG.md has no "## {tag}" section, sending the release body instead.')
+              notes = release_body(tag).replace("\r\n", "\n").strip()
+              link = os.environ["RELEASE_URL"]
+          values = {
+              "slack_body": clip(notes, SLACK_LIMIT, f"...\nFull changelog: {link}"),
+              "discord_body": clip(notes, DISCORD_LIMIT, "..."),
+              "link": link,
+          }
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+              for key, value in values.items():
+                  delimiter = f"EOF_{secrets.token_hex(16)}"
+                  handle.write(f"{key}<<{delimiter}\n{value}\n{delimiter}\n")
       - name: Send custom JSON data to Slack workflow
         id: slack
         uses: slackapi/slack-github-action@007b2c3c751a190b6f0f040e47ed024deaa72844 # v1.23.0
@@ -33,9 +99,9 @@ jobs:
           payload: |
             {
               "repository": "${{ github.repository }}",
-              "tag_name": "${{ env.RELEASE_TAG }}",
+              "tag_name": "${{ env.TAG }}",
               "actor": "${{ github.actor }}",
-              "body": ${{ toJSON(env.RELEASE_BODY) }},
+              "body": ${{ toJSON(steps.notes.outputs.slack_body) }},
               "html_url": "${{ env.RELEASE_URL }}"
             }
         env:
@@ -45,8 +111,8 @@ jobs:
         with:
           webhook: ${{ secrets.DISCORD_WEBHOOK_URL }}
           nodetail: true
-          title: New ${{ github.repository }} version ${{ env.RELEASE_TAG }} published by ${{ github.actor }}
+          title: New ${{ github.repository }} version ${{ env.TAG }} published by ${{ github.actor }}
           description: |
             Release URL: ${{ env.RELEASE_URL }}
-            Click [here](https://github.com/${{ github.repository }}/blob/master/CHANGELOG.md) to view the change log.
-            `${{ env.RELEASE_BODY }}`
+            Click [here](${{ steps.notes.outputs.link }}) to view the change log.
+            `${{ steps.notes.outputs.discord_body }}`
