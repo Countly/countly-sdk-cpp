@@ -125,6 +125,23 @@ TEST_CASE("A [CLY]_ key that is no internal event is a custom event") {
   }
 }
 
+TEST_CASE("Events and views recorded at the same moment get times of their own, in their order") {
+  Countly &countly = prepareEvents();
+  startEvents(countly);
+  for (int i = 0; i < 40; i++) {
+    countly.RecordEvent("event", 1);
+    countly.views().openView("View " + std::to_string(i));
+  }
+
+  std::vector<json> events = sentEvents(countly);
+  REQUIRE(events.size() == 80);
+  int notLater = 0;
+  for (size_t i = 1; i < events.size(); i++) {
+    notLater += events[i]["timestamp"].get<long long>() > events[i - 1]["timestamp"].get<long long>() ? 0 : 1;
+  }
+  CHECK(notLater == 0);
+}
+
 TEST_CASE("The values an app gives in an internal event follow the value size limit") {
   Countly &countly = prepareEvents("{\"lvs\":10}");
   startEvents(countly);

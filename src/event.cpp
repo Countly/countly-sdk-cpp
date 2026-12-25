@@ -1,9 +1,30 @@
 #include "countly/event.hpp"
 #include "countly/constants.hpp"
 #include "countly/internal_limits.hpp"
+#include <algorithm>
+#include <atomic>
 #include <ctime>
 
 namespace cly {
+namespace {
+/**
+ * The time for a new event. It is always at least one millisecond later than the one given before, for all instances and
+ * threads of the process, because the server can take two events with the same time for one.
+ *
+ * @return the current time, or the next free millisecond
+ */
+std::chrono::system_clock::time_point nextEventTime() {
+  static std::atomic<long long> last(0);
+  const long long now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+  long long previous = last.load();
+  long long next = std::max(now, previous + 1);
+  while (!last.compare_exchange_weak(previous, next)) {
+    next = std::max(now, previous + 1);
+  }
+  return std::chrono::system_clock::time_point(std::chrono::milliseconds(next));
+}
+} // namespace
+
 Event::Event(const std::string &key, size_t count) : object({}), timer_running(false) {
   object["key"] = key;
   object["count"] = count;
@@ -32,7 +53,7 @@ void Event::setTimestamp() {
 }
 
 void Event::setRecordingTime() {
-  timestamp = std::chrono::system_clock::now();
+  timestamp = nextEventTime();
   object["timestamp"] = std::chrono::duration_cast<std::chrono::milliseconds>(timestamp.time_since_epoch()).count();
 
   std::time_t time = std::chrono::system_clock::to_time_t(timestamp);
