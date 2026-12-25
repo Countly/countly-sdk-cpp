@@ -1,4 +1,5 @@
 #include "countly/configuration_module.hpp"
+#include "countly/consent_module.hpp"
 #include <algorithm>
 #include <atomic>
 #include <climits>
@@ -117,6 +118,9 @@ public:
   std::atomic<bool> fetchAgain{false};
   // -1 while the settings don't contain "lt", otherwise 0 or 1
   std::atomic<int> serverLocationTracking{-1};
+  // Set only in the temporary consent mode
+  std::shared_ptr<ConsentModule> _consent;
+  std::atomic<bool> fetchHeldBack{false};
 
   mutable std::mutex filterMutex;
   FilterList<std::set<std::string>> eventFilter;
@@ -170,6 +174,15 @@ public:
   }
 
   /**
+   * Whether the user is undecided in the temporary consent mode, and notes that a fetch waits for the decision then. The
+   * caller holds the instance mutex.
+   */
+  bool holdFetchBack() {
+    fetchHeldBack = _consent && _consent->isUndecided();
+    return fetchHeldBack;
+  }
+
+  /**
    * Fetches the settings for the device ID in use, and again while another fetch was asked for during it.
    */
   void _fetchLoop() {
@@ -192,6 +205,9 @@ public:
       std::map<std::string, std::string> data;
       {
         std::lock_guard<std::mutex> mutexLock(*_mutex);
+        if (holdFetchBack()) {
+          return;
+        }
         data = {{"method", "sc"}, {"app_key", _configuration->appKey}, {"device_id", _configuration->deviceId}};
         if (_configuration->requestCompressionEnabled) {
           data[KEY_GZIP] = "1";
@@ -592,6 +608,13 @@ void ConfigurationModule::fetchConfigFromServer(nlohmann::json session_params) {
     impl->_logger->log(LogLevel::DEBUG, "[Countly] [ConfigurationModule] fetchConfigFromServer, SDK behavior settings updates are disabled.");
     return;
   }
+  if (impl->_consent) {
+    std::lock_guard<std::mutex> lock(*impl->_mutex);
+    if (impl->holdFetchBack()) {
+      impl->_logger->log(LogLevel::DEBUG, "[Countly] [ConfigurationModule] fetchConfigFromServer, The user has not decided about the consent yet, so the fetch waits.");
+      return;
+    }
+  }
   if (impl->fetchRunning.exchange(true)) {
     impl->fetchAgain = true;
     return;
@@ -603,13 +626,22 @@ void ConfigurationModule::fetchConfigFromServer(nlohmann::json session_params) {
   impl->configFetchThread = std::thread(&ConfigurationModule::ConfigurationModuleImpl::_fetchLoop, impl.get());
 }
 
+bool ConfigurationModule::isFetchHeldBack() const { return impl->fetchHeldBack; }
+
+void ConfigurationModule::setConsentModule(std::shared_ptr<ConsentModule> consent) { impl->_consent = std::move(consent); }
+
 void ConfigurationModule::fetchConfigFromStorage() {
   nlohmann::json changedSettings;
   {
     std::lock_guard<std::mutex> lock(*impl->_mutex);
-    changedSettings = impl->_initializeSBSFromStorage();
+    changedSettings = readConfigFromStorage();
   }
+  applyConfigChange(changedSettings);
+}
 
+nlohmann::json ConfigurationModule::readConfigFromStorage() { return impl->_initializeSBSFromStorage(); }
+
+void ConfigurationModule::applyConfigChange(const nlohmann::json &changedSettings) {
   // Call _onSBSChanged outside of _mutex to avoid deadlock with RecordLocation
   if (!changedSettings.empty()) {
     impl->_onSBSChanged(changedSettings);

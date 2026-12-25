@@ -185,6 +185,11 @@ struct CountlyConfiguration {
    */
   bool immediateRequestOnStop = false;
 
+  /**
+   * Whether the SDK records in memory while consent is required and the user has neither given nor removed it.
+   */
+  bool tempConsentMode = false;
+
   HTTPClientFunction http_client_function = nullptr;
 
   nlohmann::json metrics;

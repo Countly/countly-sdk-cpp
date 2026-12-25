@@ -684,6 +684,17 @@ public:
   void setConsentEnabled(const std::vector<std::string> &featureNames);
 
   /**
+   * Records before the user decides about the consent. Until giveConsentAll() or removeConsentAll() is called, the SDK
+   * records as with consent, but keeps everything in memory and sends nothing. giveConsentAll() stores and sends what was
+   * recorded, removeConsentAll() deletes it, and when the app ends before one of the two calls, it is lost. Remote config,
+   * feedback and star rating wait for the consent. With this option, consent is given and removed for all features at once
+   * only: a call or a list that leaves a feature out is ignored with a warning. The decision is not stored, so give or
+   * remove the consent after every start(). After a device ID change without merge, the next user has not decided yet. Has
+   * an effect only while consent is required. Off by default. Call it before start().
+   */
+  void enableTempConsentMode();
+
+  /**
    * Gives consent to the listed features (see cly::consent) or feature groups. The features start at once, for
    * example a session begins with automatic session tracking, and the SDK queues the new consent state for the
    * server. Ignored while consent is not required. Call it after start().
@@ -913,10 +924,6 @@ private:
    */
   void queueUserDetails(const nlohmann::json &userDetails);
 
-  std::chrono::steady_clock::duration getSessionDuration(std::chrono::steady_clock::time_point now);
-
-  std::chrono::steady_clock::duration getSessionDuration();
-
   void updateLoop();
 
   /**
@@ -934,6 +941,27 @@ private:
   bool rejectSessionCallInAutomaticMode(const char *caller, const char *usage);
 
   void packEvents();
+
+  /**
+   * Whether the events are kept in the database: this instance keeps its queues there, and the user is not undecided.
+   */
+  bool areEventsStored() const;
+
+  /**
+   * Moves the waiting events into a request. The caller holds the instance mutex.
+   */
+  void queueWaitingEvents();
+
+  /**
+   * Does the work of addEvent(), for a call that noted the number of the visit before.
+   */
+  void addEventOfVisit(const cly::Event &event, unsigned long long visit) override;
+
+  /**
+   * Takes the instance mutex for a call that records something. The lock is empty when the call must not record any more,
+   * because the number of the visit (see ConsentModule::visit()) has changed since the call noted it.
+   */
+  std::unique_lock<std::mutex> lockForVisit(unsigned long long visit);
 
   /**
    * Begins a session, counted in the health check as a call of the app or, with 'automatic', of the SDK.
@@ -979,7 +1007,8 @@ private:
    * turn networking off, or it was sent already. It carries the base request parameters, the app version as
    * metrics and the counters. Only what it reported is taken away from the counters, and only once the server
    * accepted it with a 2xx answer that is a JSON object with a "result". Runs on the update thread, so the
-   * request never holds up start() and finishes before the instance is destroyed.
+   * request never holds up start() and finishes before the instance is destroyed. While the user is undecided it waits
+   * for a pass of the update loop after the decision.
    */
   void sendHealthCheck();
 
@@ -995,7 +1024,8 @@ private:
   enum class ConsentChangeSource { App, DeviceIdChangedWithoutMerge, ServerRequirement };
 
   /**
-   * Whether the feature has consent; always true while consent is not required.
+   * Whether the feature may work: it has consent, or the user is undecided and it records (see ConsentModule::mayWork());
+   * always true while consent is not required.
    */
   bool hasConsent(const char *feature) const;
 
@@ -1052,7 +1082,48 @@ private:
   void consentChanged(const std::vector<std::string> &features, bool given, ConsentChangeSource source);
 
   /**
-   * Queues the consent state of every feature this SDK offers.
+   * Turns the temporary consent mode on, after the events that an earlier run left are queued. The caller holds the
+   * instance mutex.
+   */
+  void activateTempConsentMode();
+
+  /**
+   * Runs the decision of an undecided user: stores or forgets what was recorded and queues the consent state. The caller
+   * holds consent_change_mutex and not the instance mutex.
+   */
+  void decideConsent(bool given);
+
+  /**
+   * Moves the requests and the events that waited for the decision behind the stored ones. The caller holds the instance
+   * mutex.
+   */
+  void storeHeldData();
+
+  /**
+   * Forgets everything that was recorded for an undecided user. The caller holds the instance mutex.
+   */
+  void forgetUndecidedUser();
+
+  /**
+   * Starts what waited for the consent: the native crash handler, remote config, and a session when none runs. The caller
+   * holds consent_change_mutex and not the instance mutex.
+   */
+  void startWaitingFeatures();
+
+  /**
+   * Whether requests were held back and still have to wait: the user is undecided, or a merge request of this run is
+   * queued, and until it is delivered the server does not know the device ID.
+   */
+  bool mustHeldBackRequestsWait();
+
+  /**
+   * Sends the SDK behavior settings fetch and the remote config download that were held back.
+   * @return false when they still have to wait
+   */
+  bool sendHeldBackRequests();
+
+  /**
+   * Queues the consent state of every feature this SDK offers. An undecided user has none yet.
    */
   void queueConsentState();
 
@@ -1078,9 +1149,12 @@ private:
   bool isDefaultInstance();
 
   /**
-   * Sends every dump of the crash dump directory as a native crash and deletes the files. Called at the end of start().
+   * Sends every dump of the crash dump directory as a native crash and deletes the files; without consent it only deletes
+   * them. Called at the end of start(). For an undecided user it is called with the decision, or when another user follows.
+   *
+   * @param visit: the visit the dumps belong to, see ConsentModule::visit()
    */
-  void sendNativeCrashDumps();
+  void sendNativeCrashDumps(bool consentGiven, unsigned long long visit);
 
   /**
    * Turns the native crash handler on when the app or the server's "acr" setting turned automatic capture on, the
@@ -1130,6 +1204,9 @@ private:
   // Set at the end of start(); before that, a change of the server's requirement only updates the state.
   bool consent_active = false;
   std::atomic<bool> health_check_sent{false};
+  // Whether the health check waits for the decision of an undecided user, and the remote config download after it
+  std::atomic<bool> health_check_held_back{false};
+  std::atomic<bool> remote_config_held_back{false};
   std::chrono::steady_clock::time_point last_health_check_save = std::chrono::steady_clock::now();
 
   std::shared_ptr<cly::CountlyConfiguration> configuration;

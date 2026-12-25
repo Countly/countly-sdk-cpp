@@ -1,4 +1,5 @@
 #include "countly/health_check_module.hpp"
+#include "countly/consent_module.hpp"
 #include "countly/logger_module.hpp"
 #include "countly/storage_module_base.hpp"
 
@@ -93,6 +94,13 @@ void HealthCheckModule::setStorage(std::shared_ptr<StorageModuleBase> storage) {
   std::string stored = storage ? storage->getHealthCheckState() : std::string();
   setupInitialCounters(stored);
 }
+
+void HealthCheckModule::setConsentModule(std::shared_ptr<ConsentModule> consent) {
+  std::lock_guard<std::mutex> lk(_mutex);
+  _consent = std::move(consent);
+}
+
+bool HealthCheckModule::isUndecided() const { return _consent && _consent->isUndecided(); }
 
 void HealthCheckModule::setupInitialCounters(const std::string &initialState) {
   if (initialState.empty()) {
@@ -195,7 +203,9 @@ void HealthCheckModule::recordUsage(const std::string &area, const std::string &
   }
 
   std::lock_guard<std::mutex> lk(_mutex);
-  addUsage(area, method, 1);
+  if (!isUndecided()) {
+    addUsage(area, method, 1);
+  }
 }
 
 void HealthCheckModule::recordLogCode(const std::string &code, int count) {
@@ -203,8 +213,12 @@ void HealthCheckModule::recordLogCode(const std::string &code, int count) {
     return;
   }
 
+  // the codes of the features: a call while tracking is off, and an invalid call
+  const bool ofFeature = code == "w505" || code.compare(0, 2, "w7") == 0;
   std::lock_guard<std::mutex> lk(_mutex);
-  addLogCode(code, count);
+  if (!ofFeature || !isUndecided()) {
+    addLogCode(code, count);
+  }
 }
 
 void HealthCheckModule::addUsage(const std::string &area, const std::string &method, long long count) {
@@ -312,7 +326,7 @@ void HealthCheckModule::saveState() {
   {
     std::lock_guard<std::mutex> lk(_mutex);
     storage = _storage.lock();
-    if (!storage) {
+    if (!storage || isUndecided()) {
       return;
     }
     state = toJson(true).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);

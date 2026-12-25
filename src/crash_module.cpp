@@ -53,10 +53,15 @@ public:
   }
 
   /**
+   * The number of the visit, see ConsentModule::visit(). A call notes it before it reads anything.
+   */
+  unsigned long long currentVisit() const { return _consent ? _consent->visit() : 0; }
+
+  /**
    * Whether the "crashes" consent allows the call, logged at debug level when it does not.
    */
   bool hasConsent(const char *caller) {
-    if (!_consent || _consent->getConsent(consent::CRASHES)) {
+    if (!_consent || _consent->mayWork(consent::CRASHES)) {
       return true;
     }
     _logger->log(LogLevel::DEBUG, std::string("[Countly] [CrashModule] ") + caller + ", the 'crashes' consent is not given, the call is ignored.");
@@ -181,6 +186,7 @@ CrashModule::CrashModule(std::shared_ptr<CountlyConfiguration> config, std::shar
 
 // function to add breadcrumb
 void CrashModule::addBreadcrumb(const std::string &value) {
+  const unsigned long long visit = impl->currentVisit();
   if (!impl->isInitialized("addBreadcrumb") || !impl->hasConsent("addBreadcrumb")) {
     return;
   }
@@ -194,6 +200,9 @@ void CrashModule::addBreadcrumb(const std::string &value) {
   impl->_logger->recordUsage("crashes", "log");
 
   std::lock_guard<std::mutex> lk(*impl->_mutex);
+  if (impl->currentVisit() != visit) {
+    return;
+  }
   // if breadcrumb count limit is reached, remove oldest breadcrumb
   if (impl->_breadCrumbs.size() >= lim.maxBreadcrumbCount) {
     impl->_breadCrumbs.pop_front();
@@ -222,7 +231,7 @@ void limitCrash(CrashData &crash, const SDKLimits &lim, LoggerModule *logger) {
 } // namespace
 
 void CrashModule::recordException(const std::string &title, const std::string &stackTrace, const bool fatal, const std::map<std::string, std::string> &crashMetrics, const std::map<std::string, std::string> &segmentation) {
-
+  const unsigned long long visit = impl->currentVisit();
   impl->_logger->log(LogLevel::INFO, cly::utils::format_string("[Countly] [CrashModule] recordException, title = [%s], stackTrace = [%s]", title.c_str(), stackTrace.c_str()));
   if (!impl->isInitialized("recordException") || !impl->hasConsent("recordException")) {
     return;
@@ -295,6 +304,9 @@ void CrashModule::recordException(const std::string &title, const std::string &s
   // lock mutex to avoid concurrent access; lock_guard releases on scope exit,
   // including when json construction / crash.dump() / addRequestToQueue throws.
   std::lock_guard<std::mutex> lk(*impl->_mutex);
+  if (impl->currentVisit() != visit) {
+    return;
+  }
   std::map<std::string, std::string> data = {{"crash", report.dump()}};
   impl->_requestModule->addRequestToQueue(data);
 }
@@ -313,11 +325,11 @@ void CrashModule::clearBreadcrumbs() {
     return;
   }
   impl->_logger->recordUsage("crashes", "clear");
+  std::lock_guard<std::mutex> lk(*impl->_mutex);
   forgetBreadcrumbs();
 }
 
 void CrashModule::forgetBreadcrumbs() {
-  std::lock_guard<std::mutex> lk(*impl->_mutex);
   impl->_breadCrumbs.clear();
   impl->publishNativeContext();
 }
@@ -332,7 +344,7 @@ void CrashModule::setNativeContextEnabled(bool enabled) {
   }
 }
 
-void CrashModule::recordNativeCrash(std::string dump, std::chrono::system_clock::time_point crashTime) {
+void CrashModule::recordNativeCrash(std::string dump, std::chrono::system_clock::time_point crashTime, unsigned long long visit) {
   impl->_logger->log(LogLevel::INFO, "[Countly] [CrashModule] recordNativeCrash, size = [" + std::to_string(dump.size()) + "] bytes");
   if (!impl->isInitialized("recordNativeCrash")) {
     return;
@@ -394,7 +406,9 @@ void CrashModule::recordNativeCrash(std::string dump, std::chrono::system_clock:
   data["crash"] = report.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
   report = nullptr;
   std::lock_guard<std::mutex> lk(*impl->_mutex);
-  impl->_requestModule->addRequestToQueue(data, crashTime);
+  if (impl->currentVisit() == visit) {
+    impl->_requestModule->addRequestToQueue(data, crashTime);
+  }
 }
 
 } // namespace cly

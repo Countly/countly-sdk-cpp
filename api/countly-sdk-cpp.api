@@ -54,12 +54,15 @@ cly::ConsentModule::isFeature method bool (const std::string &) static public
 cly::ConsentModule::isGroup method bool (const std::string &) const public
 cly::ConsentModule::isKnownName method bool (const std::string &) const public
 cly::ConsentModule::isRequired method bool () const public
+cly::ConsentModule::isUndecided method bool () const public
+cly::ConsentModule::mayWork method bool (const std::string &) const public
 cly::ConsentModule::requirementChangesWith method bool (int) const public
 cly::ConsentModule::setGiven method void (const std::vector<std::string> &, bool) public
 cly::ConsentModule::setOnlyGiven method void (const std::vector<std::string> &) public
 cly::ConsentModule::setRequiredByApp method void (bool) public
 cly::ConsentModule::setRequiredByServer method void (int) public
 cly::ConsentModule::state method nlohmann::json () const public
+cly::ConsentModule::visit method unsigned long long () const public
 cly::Countly class public
 cly::Countly::AutomaticSessionTrackingChanged method void () public
 cly::Countly::ConsentRequirementChanged method void () public
@@ -118,6 +121,7 @@ cly::Countly::enableImmediateRequestOnStop method void () public
 cly::Countly::enableManualSessionControl method void () public
 cly::Countly::enableRemoteConfig method void () public
 cly::Countly::enableRequestCompression method void () public
+cly::Countly::enableTempConsentMode method void () public
 cly::Countly::endSession method bool () public
 cly::Countly::enrollABOnRCDownload method void () public
 cly::Countly::fillEventsIntoJson method void (nlohmann::json &, std::string &) public
@@ -231,6 +235,7 @@ cly::CountlyConfiguration::serverPath field std::string public
 cly::CountlyConfiguration::serverUrl field std::string public
 cly::CountlyConfiguration::sessionDuration field unsigned int public
 cly::CountlyConfiguration::sha256_function field SHA256Function public
+cly::CountlyConfiguration::tempConsentMode field bool public
 cly::CountlyDelegates class public
 cly::CountlyDelegates::AutomaticSessionTrackingChanged method void () virtual public
 cly::CountlyDelegates::ConsentRequirementChanged method void () virtual public
@@ -247,6 +252,7 @@ cly::CountlyDelegates::RecordEvent method void (const std::string &, int) virtua
 cly::CountlyDelegates::RecordEvent method void (const std::string &, int, double) virtual pure public
 cly::CountlyDelegates::RecordLocation method void (const std::string &, const std::string &, const std::string &, const std::string &) virtual pure public
 cly::CountlyDelegates::addEvent method void (const cly::Event &) virtual pure public
+cly::CountlyDelegates::addEventOfVisit method void (const cly::Event &, unsigned long long) virtual public
 cly::CrashData struct public
 cly::CrashData::breadcrumbs field std::vector<std::string> public
 cly::CrashData::crashMetrics field std::map<std::string, std::string> public
@@ -377,6 +383,7 @@ cly::SHA256Function alias std::function<std::string (const std::string &)> publi
 cly::StorageModuleBase class public
 cly::StorageModuleBase::RQClearAll method void () virtual pure public
 cly::StorageModuleBase::RQCount method long long () virtual pure public
+cly::StorageModuleBase::RQInsertAllAtEnd method void (const std::vector<std::string> &) virtual public
 cly::StorageModuleBase::RQInsertAtEnd method void (const std::string &) virtual pure public
 cly::StorageModuleBase::RQPeekAll method std::vector<std::shared_ptr<DataEntry>> () virtual pure public
 cly::StorageModuleBase::RQPeekFront method const std::shared_ptr<DataEntry> () virtual pure public

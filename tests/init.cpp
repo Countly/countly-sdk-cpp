@@ -87,6 +87,17 @@ void storeEventInDatabase(const std::string &event) {
   sqlite3_finalize(statement);
   sqlite3_close(database);
 }
+
+/**
+ * Prepares a start that sends nothing by itself.
+ */
+Countly &prepareInstanceThatSendsNothing(const std::string &device_id) {
+  Countly &countly = prepareInstance();
+  countly.enableImmediateRequestOnStop();
+  countly.setUpdateInterval(60000);
+  countly.setDeviceID(device_id);
+  return countly;
+}
 #endif
 } // namespace
 
@@ -180,6 +191,35 @@ TEST_CASE("Device ID when the app gives none") {
     CHECK(left_behind[0].data["device_id"] == "first-user");
     CHECK(left_behind[0].data["t"] == "0");
     CHECK(countly->getDeviceID() == "second-user");
+  }
+
+  SUBCASE("by default the requests the previous start left behind are sent too, also with an event that waited behind them") {
+    clearSDK();
+    // the server lets the queue hold more requests than the app does
+    const std::string settings = "{\"rqs\":100}";
+    Countly *countly = &prepareInstanceThatSendsNothing("first-user");
+    countly->setMaxRequestQueueSize(2);
+    countly->setSDKBehaviorSettings(settings);
+    countly->start(COUNTLY_TEST_APP_KEY, COUNTLY_TEST_HOST, COUNTLY_TEST_PORT, false);
+    countly->setUserDetails({{"name", "Ada"}});
+    countly->RecordEvent("waited", 1);
+    REQUIRE(countly->checkRQSize() == 2);
+    REQUIRE(countly->checkEQSize() == 1);
+    Countly::halt();
+    REQUIRE(http_call_queue.empty());
+
+    countly = &prepareInstanceThatSendsNothing("second-user");
+    countly->setMaxRequestQueueSize(2);
+    countly->setSDKBehaviorSettings(settings);
+    countly->start(COUNTLY_TEST_APP_KEY, COUNTLY_TEST_HOST, COUNTLY_TEST_PORT, false);
+    CHECK(logCodeCount(*countly, "w310") == 0);
+    countly->processRQDebug();
+    std::string arrived;
+    for (size_t index = 0; index < http_call_queue.size(); index++) {
+      HTTPCall call = http_call_queue.at(index);
+      arrived += call.data["device_id"] + (call.data.count("begin_session") ? " begins, " : call.data.count("user_details") ? " changes the details, " : call.data.count("events") ? " records an event, " : " does something else, ");
+    }
+    CHECK(arrived == "first-user begins, first-user changes the details, first-user records an event, second-user begins, ");
   }
 
   SUBCASE("setClearStoredDeviceID(false) keeps a generated ID for the next starts, also when an ID is given later") {

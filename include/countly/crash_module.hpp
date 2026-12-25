@@ -64,7 +64,7 @@ private:
   void setConsentModule(std::shared_ptr<ConsentModule> consent);
 
   /**
-   * Forgets every breadcrumb, without counting it as a call of the app.
+   * Forgets every breadcrumb, without counting it as a call of the app. The caller holds the instance mutex.
    */
   void forgetBreadcrumbs();
 
@@ -78,9 +78,10 @@ private:
    * Queues a native crash dump as an unhandled crash: the dump goes Base64-encoded into "_error" with "_native_cpp",
    * and is never cut by the internal limits. The metrics and breadcrumbs saved in the dump at crash time win over the
    * current ones. The crash filter sees the report, with nativeCrash set. The dump is taken over and freed once it is
-   * encoded. The request carries 'crashTime', the time of the crash. The caller checks the "crashes" consent.
+   * encoded. The request carries 'crashTime', the time of the crash. The caller checks the "crashes" consent. Nothing is
+   * queued when the number of the visit (see ConsentModule::visit()) has changed.
    */
-  void recordNativeCrash(std::string dump, std::chrono::system_clock::time_point crashTime);
+  void recordNativeCrash(std::string dump, std::chrono::system_clock::time_point crashTime, unsigned long long visit);
 };
 } // namespace cly
 #endif

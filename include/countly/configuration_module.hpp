@@ -13,6 +13,7 @@
 #include <map>
 
 namespace cly {
+class ConsentModule;
 
 template<typename T>
 struct FilterList {
@@ -79,8 +80,31 @@ public:
   FilterList<std::map<std::string, std::set<std::string>>> getEventSegmentationFilterList() const;
 
 private:
+  friend class Countly;
   class ConfigurationModuleImpl;
   std::unique_ptr<ConfigurationModuleImpl> impl;
+
+  /**
+   * Puts the settings that an earlier run stored, or else the ones the app gave, into use. The caller holds the instance
+   * mutex.
+   * @return the settings that changed, for applyConfigChange()
+   */
+  nlohmann::json readConfigFromStorage();
+
+  /**
+   * Has the features follow the changed settings. The caller does not hold the instance mutex.
+   */
+  void applyConfigChange(const nlohmann::json &changedSettings);
+
+  /**
+   * Whether a fetch was held back, see setConsentModule(), and no fetch followed.
+   */
+  bool isFetchHeldBack() const;
+
+  /**
+   * Holds every fetch back while the user is undecided in the temporary consent mode.
+   */
+  void setConsentModule(std::shared_ptr<ConsentModule> consent);
 };
 } // namespace cly
 #endif

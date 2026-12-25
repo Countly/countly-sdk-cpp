@@ -30,6 +30,8 @@ class ViewsModule::ViewModuleImpl {
     unsigned long long sequence = 0;
     // steady_clock, so a system clock change can't distort the view duration
     std::chrono::steady_clock::time_point startTime;
+    // The visit the view belongs to, see ConsentModule::visit()
+    unsigned long long visit = 0;
   };
 
 private:
@@ -97,7 +99,7 @@ private:
     }
     ViewsModule::setEventField(event, "id", v->viewId);
     ViewsModule::setEventField(event, "pvid", v->previousViewId);
-    _cly->addEvent(event);
+    _cly->addEventOfVisit(event, v->visit);
   }
 
 public:
@@ -136,10 +138,15 @@ public:
   ~ViewModuleImpl() { _logger.reset(); }
 
   /**
+   * The number of the visit, see ConsentModule::visit().
+   */
+  unsigned long long currentVisit() const { return _consent ? _consent->visit() : 0; }
+
+  /**
    * Whether the "views" consent allows the call, logged at debug level when it does not.
    */
   bool hasConsent(const char *caller) {
-    if (!_consent || _consent->getConsent(consent::VIEWS)) {
+    if (!_consent || _consent->mayWork(consent::VIEWS)) {
       return true;
     }
     _logger->log(LogLevel::DEBUG, std::string("[Countly] [ViewsModule] ") + caller + ", the 'views' consent is not given, the call is ignored.");
@@ -187,7 +194,7 @@ public:
     }
   }
 
-  std::string _openView(const std::string &name, const std::map<std::string, std::string> &segmentation) {
+  std::string _openView(const std::string &name, const std::map<std::string, std::string> &segmentation, unsigned long long visit) {
     SDKLimits lim{COUNTLY_MAX_KEY_LENGTH_DEFAULT, COUNTLY_MAX_VALUE_SIZE_DEFAULT, COUNTLY_MAX_SEGMENTATION_VALUES_DEFAULT, COUNTLY_MAX_BREADCRUMB_COUNT_DEFAULT, COUNTLY_MAX_STACK_TRACE_LINES_PER_THREAD_DEFAULT, COUNTLY_MAX_STACK_TRACE_LINE_LENGTH_DEFAULT};
     if (std::shared_ptr<ConfigurationProvider> config = provider()) {
       if (config->isViewTrackingEnabled() == false) {
@@ -211,10 +218,14 @@ public:
     ptr->name = limitedName;
     ptr->viewId = cly::utils::generateEventID();
     ptr->startTime = std::chrono::steady_clock::now();
+    ptr->visit = visit;
 
     bool isFirstView = false;
     {
       std::lock_guard<std::mutex> lk(_views_mutex);
+      if (currentVisit() != visit) {
+        return "";
+      }
       ptr->previousViewId = _currentViewId;
       ptr->sequence = ++_sequence;
       _currentViewId = ptr->viewId;
@@ -301,6 +312,7 @@ public:
 
   void forgetViews() {
     std::lock_guard<std::mutex> lk(_views_mutex);
+    _viewsStartTime.clear();
     _currentViewId.clear();
     _isFirstView = true;
   }
@@ -320,7 +332,7 @@ ViewsModule::ViewsModule(cly::CountlyDelegates *cly, std::shared_ptr<cly::Logger
 ViewsModule::~ViewsModule() { impl.reset(); }
 
 std::string ViewsModule::openView(const std::string &name, const std::map<std::string, std::string> &segmentation) {
-
+  const unsigned long long visit = impl->currentVisit();
   impl->_logger->log(cly::LogLevel::INFO, cly::utils::format_string("[Countly] [ViewsModule] openView, name = [%s], segmentation = [%s]", name.c_str(), utils::mapToString(segmentation).c_str()));
 
   if (!impl->isInitialized("openView") || !impl->hasConsent("openView")) {
@@ -333,7 +345,7 @@ std::string ViewsModule::openView(const std::string &name, const std::map<std::s
     return {};
   }
 
-  return impl->_openView(name, segmentation);
+  return impl->_openView(name, segmentation, visit);
 }
 
 void ViewsModule::closeViewWithName(const std::string &name, const std::map<std::string, std::string> &segmentation) {

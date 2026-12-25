@@ -9,6 +9,7 @@
 #include "nlohmann/json.hpp"
 
 namespace cly {
+class ConsentModule;
 class LoggerModule;
 class StorageModuleBase;
 
@@ -88,15 +89,29 @@ public:
   void clearAndSave();
 
 private:
+  friend class Countly;
+
+  /**
+   * While the user is undecided in the temporary consent mode, the calls of the features and their log codes are not
+   * counted, and nothing is stored.
+   */
+  void setConsentModule(std::shared_ptr<ConsentModule> consent);
+
   void setupInitialCounters(const std::string &initialState);
   void addUsage(const std::string &area, const std::string &method, long long count);
   void addLogCode(const std::string &code, long long count);
   nlohmann::json toJson(bool forStorage);
   void debugLog(const std::string &message);
 
+  /**
+   * Whether the user is undecided in the temporary consent mode. The caller holds the lock.
+   */
+  bool isUndecided() const;
+
   std::mutex _mutex;
   std::weak_ptr<LoggerModule> _logger;
   std::weak_ptr<StorageModuleBase> _storage;
+  std::shared_ptr<ConsentModule> _consent;
 
   long long _countLogWarning = 0;
   long long _countLogError = 0;

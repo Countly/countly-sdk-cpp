@@ -220,6 +220,7 @@ if(COUNTLY_BUILD_TESTS)
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/user_details.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/health_check.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/consent.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/temp_consent.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/init.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/request_pipeline.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/event_recording.cpp
