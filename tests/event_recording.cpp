@@ -1,4 +1,5 @@
 #include <chrono>
+#include <limits>
 #include <string>
 #include <thread>
 #include <vector>
@@ -123,6 +124,29 @@ TEST_CASE("A [CLY]_ key that is no internal event is a custom event") {
     CHECK(events[0]["key"] == "[CLY]_" + std::string(14, 'k'));
     CHECK(events[0]["segmentation"] == json({{std::string(20, 's'), std::string(10, 'v')}}));
   }
+}
+
+TEST_CASE("Values that a segmentation can't have are removed, lists keep their other items") {
+  Countly &countly = prepareEvents("{\"lsv\":3}");
+  startEvents(countly);
+  cly::Event event("purchase", 1);
+  event.addSegmentation("a_object", json({{"b", 3}}));
+  event.addSegmentation("a_nothing", nullptr);
+  event.addSegmentation("a_not_finite", std::numeric_limits<double>::infinity());
+  event.addSegmentation("a_objects", json::array({json({{"b", 3}})}));
+  event.addSegmentation("list", json::array({"a", json({{"b", 3}}), 2, nullptr, 3.5, json::array({"c"}), true, std::numeric_limits<double>::quiet_NaN()}));
+  event.addSegmentation("no_items", json::array());
+  event.addSegmentation("text", "a");
+  countly.addEvent(event);
+  cly::Event onlyObject("only_object", 1);
+  onlyObject.addSegmentation("object", json({{"b", 3}}));
+  countly.addEvent(onlyObject);
+
+  std::vector<json> events = sentEvents(countly);
+  // removed values do not count for the limit of three entries
+  CHECK(eventWithKey(events, "purchase")["segmentation"] == json({{"list", {"a", 2, 3.5, true}}, {"no_items", json::array()}, {"text", "a"}}));
+  CHECK_FALSE(eventWithKey(events, "only_object").contains("segmentation"));
+  CHECK(eventLogCode(countly, "w206") == 6);
 }
 
 TEST_CASE("The values an app gives in an internal event follow the value size limit") {
