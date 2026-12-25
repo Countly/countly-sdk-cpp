@@ -9,7 +9,7 @@ namespace cly {
 namespace {
 /**
  * The time for a new event. It is always at least one millisecond later than the one given before, for all instances and
- * threads of the process, because the server can take two events with the same time for one.
+ * threads of the process, so that the server knows the order of the events.
  *
  * @return the current time, or the next free millisecond
  */
