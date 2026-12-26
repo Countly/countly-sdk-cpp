@@ -908,9 +908,13 @@ void Countly::setMetrics(const std::string &os, const std::string &os_version, c
 }
 
 void Countly::setUserDetails(const std::map<std::string, std::string> &value) {
+  const unsigned long long visit = consent_module->visit();
   // unique_lock so the mutex is released on scope exit, including on a throwing
   // json/map/addRequestToQueue op; unlock/relock around the self-locking flushEvents().
-  std::unique_lock<std::mutex> lk(*mutex);
+  std::unique_lock<std::mutex> lk = lockForVisit(visit);
+  if (!lk) {
+    return;
+  }
   if (is_sdk_initialized && !hasConsent(consent::USERS)) {
     log(LogLevel::DEBUG, "[Countly] setUserDetails, the 'users' consent is not given, the call is ignored.");
     return;
@@ -938,16 +942,23 @@ void Countly::setUserDetails(const std::map<std::string, std::string> &value) {
   if (configuration->autoEventsOnUserProperties == true) {
     lk.unlock();
     flushEvents();
-    lk.lock();
+    lk = lockForVisit(visit);
+    if (!lk) {
+      return;
+    }
   }
 
   queueUserDetails();
 }
 
 void Countly::setCustomUserDetails(const std::map<std::string, std::string> &value) {
+  const unsigned long long visit = consent_module->visit();
   // unique_lock so the mutex is released on scope exit, including on a throwing
   // json/map/addRequestToQueue op; unlock/re-acquire around the self-locking flushEvents().
-  std::unique_lock<std::mutex> lk(*mutex);
+  std::unique_lock<std::mutex> lk = lockForVisit(visit);
+  if (!lk) {
+    return;
+  }
   if (is_sdk_initialized && !hasConsent(consent::USERS)) {
     log(LogLevel::DEBUG, "[Countly] setCustomUserDetails, the 'users' consent is not given, the call is ignored.");
     return;
@@ -998,13 +1009,17 @@ void Countly::setCustomUserDetails(const std::map<std::string, std::string> &val
   if (configuration->autoEventsOnUserProperties == true) {
     lk.unlock();
     flushEvents();
-    lk.lock();
+    lk = lockForVisit(visit);
+    if (!lk) {
+      return;
+    }
   }
 
   queueUserDetails();
 }
 
 void Countly::multiplyCustomUserDetail(const std::string &key, double value) {
+  const unsigned long long visit = consent_module->visit();
   if (!is_sdk_initialized) {
     log(LogLevel::WARNING, "[Countly] multiplyCustomUserDetail, SDK is not initialized.");
     logger->recordLogCode("w101");
@@ -1034,7 +1049,10 @@ void Countly::multiplyCustomUserDetail(const std::string &key, double value) {
     flushEvents();
   }
 
-  std::lock_guard<std::mutex> lk(*mutex);
+  const std::unique_lock<std::mutex> lk = lockForVisit(visit);
+  if (!lk) {
+    return;
+  }
   // Details set before start() and still waiting for the first session go first, so the server applies them before the multiplication.
   if (session_params.contains("user_details")) {
     queueUserDetails();
@@ -1080,6 +1098,7 @@ void Countly::setLocation(double lattitude, double longitude) {
 }
 
 void Countly::setLocation(const std::string &countryCode, const std::string &city, const std::string &gpsCoordinates, const std::string &ipAddress) {
+  const unsigned long long visit = consent_module->visit();
   log(LogLevel::INFO, "[Countly] setLocation, Setting location: countryCode = [" + countryCode + "], city = [" + city + "], gpsCoordinates = [" + gpsCoordinates + "], ipAddress = [" + ipAddress + "]");
 
   std::string validCountryCode = countryCode;
@@ -1126,7 +1145,10 @@ void Countly::setLocation(const std::string &countryCode, const std::string &cit
   bool sendNow = false;
   {
     // unique_lock so the mutex is released on scope exit (incl. throwing json writes)
-    std::unique_lock<std::mutex> lk(*mutex);
+    const std::unique_lock<std::mutex> lk = lockForVisit(visit);
+    if (!lk) {
+      return;
+    }
     session_params["city"] = city;
     session_params["ip_address"] = validIpAddress;
     session_params["location"] = validCoordinates;
@@ -1240,13 +1262,7 @@ bool Countly::resolveDeviceId(const std::string &given_device_id) {
 
 void Countly::replaceStoredDeviceId(const std::string &given_device_id) {
   if (use_sqlite_storage) {
-    nlohmann::json events = nlohmann::json::array();
-    std::string event_ids;
-    readStoredEvents(events, event_ids);
-    sendEventsToRQ(events);
-    if (!event_ids.empty()) {
-      removeEventWithId(event_ids);
-    }
+    queueWaitingEvents();
   }
   useNewDeviceId(given_device_id);
 }
@@ -1334,7 +1350,7 @@ void Countly::enableCrashReporting() {
 
 bool Countly::isDefaultInstance() { return registry().find(DEFAULT_INSTANCE_NAME) == this; }
 
-void Countly::sendNativeCrashDumps() {
+void Countly::sendNativeCrashDumps(bool consentGiven, unsigned long long visit) {
   std::string directory;
   {
     std::lock_guard<std::mutex> lk(*mutex);
@@ -1352,7 +1368,6 @@ void Countly::sendNativeCrashDumps() {
     return;
   }
 
-  const bool consentGiven = hasConsent(consent::CRASHES);
   for (const std::string &path : cly::native_crash::listDumpFiles(directory)) {
     // the claim keeps another process that reads the same directory from sending this dump too
     cly::native_crash::DumpClaim claim;
@@ -1388,7 +1403,7 @@ void Countly::sendNativeCrashDumps() {
     } else {
       cly::native_crash::removeProcessDetails(dump);
       const std::chrono::system_clock::time_point crashTime = cly::native_crash::crashTime(dump, std::chrono::system_clock::now());
-      crash_module->recordNativeCrash(std::move(dump), crashTime);
+      crash_module->recordNativeCrash(std::move(dump), crashTime, visit);
       continue;
     }
     if (!claim.remove()) {
@@ -1410,7 +1425,7 @@ void Countly::updateNativeCrashHandler() {
   if (server >= 0) {
     automatic = server == 1;
   }
-  const bool wanted = automatic && start_finished && !stopping && !is_being_disposed && !directory.empty() && configurationModule && configurationModule->isCrashReportingEnabled() && hasConsent(consent::CRASHES);
+  const bool wanted = automatic && start_finished && !stopping && !is_being_disposed && !directory.empty() && configurationModule && configurationModule->isCrashReportingEnabled() && consent_module->getConsent(consent::CRASHES);
   if (wanted == owns_native_crash_handler) {
     return;
   }
@@ -1551,7 +1566,7 @@ void Countly::_changeDeviceIdWithMerge(const std::string &value) {
   session_params.erase("old_device_id");
 }
 
-/* Change device ID without merge after SDK has been initialized. Running views, events and user details that are still waiting are sent for the old device ID first, then all consent is removed without telling the server.*/
+/* Change device ID without merge after SDK has been initialized. Running views, events and user details that are still waiting are sent for the old device ID first, then all consent is removed without telling the server. What was recorded for an undecided user is deleted instead.*/
 void Countly::_changeDeviceIdWithoutMerge(const std::string &value) {
   std::lock_guard<std::mutex> change(consent_change_mutex);
   log(LogLevel::DEBUG, "[Countly] _changeDeviceIdWithoutMerge, deviceId = [" + value + "]");
@@ -1577,15 +1592,28 @@ void Countly::_changeDeviceIdWithoutMerge(const std::string &value) {
     }
   }
 
+  const bool undecided = consent_module->isUndecided();
   {
     std::lock_guard<std::mutex> lk(*mutex);
+    if (undecided) {
+      forgetUndecidedUser();
+    } else if (configuration->tempConsentMode && consent_module->isRequired()) {
+      // what another thread recorded since the events were moved above still belongs to the old user
+      queueWaitingEvents();
+    }
+    if (configuration->tempConsentMode) {
+      consent_module->forgetDecision();
+    }
     session_params["device_id"] = value;
     configuration->deviceId = value;
     configuration->deviceIdType = DeviceIdType::DEVELOPER_SUPPLIED;
     storeDeviceId();
     previous_event_id.clear();
+    views_module->forgetViews();
   }
-  views_module->forgetViews();
+  if (undecided) {
+    sendNativeCrashDumps(false, consent_module->visit());
+  }
   clearRemoteConfigForNewUser();
 
   // start a new session for new user
@@ -1599,6 +1627,9 @@ void Countly::_changeDeviceIdWithoutMerge(const std::string &value) {
 
 void Countly::onMergeDelivered() {
   if (is_being_disposed || stopping) {
+    return;
+  }
+  if (mustHeldBackRequestsWait()) {
     return;
   }
   configurationModule->fetchConfigFromServer(nullptr);
@@ -1726,9 +1757,8 @@ void Countly::flushQueues() {
   requestModule->clearRequestQueue();
   if (use_sqlite_storage) {
     clearPersistentEQ();
-  } else {
-    event_queue.clear();
   }
+  event_queue.clear();
 }
 
 void Countly::replaceAllAppKeysInQueueWithCurrentAppKey() {
@@ -1880,14 +1910,21 @@ void Countly::start(const std::string &app_key, const std::string &host, int por
   views_module->setConfigurationProvider(configurationModule);
   crash_module->setConfigurationProvider(configurationModule);
   health_check->setStorage(storageModule);
+  // before the stored events are queued, because the request queue size of the settings applies to them
+  const nlohmann::json changed_settings = configurationModule->readConfigFromStorage();
   if (replace_stored_device_id) {
     replaceStoredDeviceId(given_device_id);
   }
+  if (configuration->tempConsentMode) {
+    activateTempConsentMode();
+  }
+  // what follows for an undecided user runs with the decision, also when it comes while start() still runs
+  const bool undecided = consent_module->isUndecided();
 
   is_sdk_initialized = true; // after this point SDK is initialized.
 
   lk.unlock();
-  configurationModule->fetchConfigFromStorage();
+  configurationModule->applyConfigChange(changed_settings);
   configurationModule->fetchConfigFromServer(session_params);
   configurationModule->startServerConfigUpdateTimer(session_params);
   activateConsent();
@@ -1915,7 +1952,7 @@ void Countly::start(const std::string &app_key, const std::string &host, int por
 
   lk.unlock();
   // without a session start to carry the empty location, a separate request keeps the location off
-  if (!isLocationOn() && (!hasConsent(consent::SESSIONS) || !configurationModule->isSessionTrackingEnabled())) {
+  if (!isLocationOn() && (!hasConsent(consent::SESSIONS) || !configurationModule->isSessionTrackingEnabled()) && !(undecided && !hasConsent(consent::LOCATION))) {
     sendLocationErase();
   }
   start_finished = true;
@@ -1923,7 +1960,9 @@ void Countly::start(const std::string &app_key, const std::string &host, int por
     // the server's automatic session tracking setting arrived while start() ran
     AutomaticSessionTrackingChanged();
   }
-  sendNativeCrashDumps();
+  if (!undecided) {
+    sendNativeCrashDumps(hasConsent(consent::CRASHES), consent_module->visit());
+  }
   if (configuration->automaticCrashReporting && !cly::native_crash::isHandlerAvailable()) {
     log(LogLevel::WARNING, "[Countly] start, enableCrashReporting was called, but this build has no native crash handler: build the SDK with COUNTLY_USE_BREAKPAD (Windows, Linux) to capture native crashes. Dumps that another tool writes into the crash dump directory are still sent.");
   }
@@ -1934,7 +1973,9 @@ void Countly::start(const std::string &app_key, const std::string &host, int por
     std::lock_guard<std::mutex> change(consent_change_mutex);
     updateNativeCrashHandler();
   }
-  downloadRemoteConfigAutomatically();
+  if (!undecided) {
+    downloadRemoteConfigAutomatically();
+  }
 }
 
 /**
@@ -2011,6 +2052,7 @@ std::map<std::string, std::string> Countly::remoteConfigRequest() {
 }
 
 void Countly::downloadRemoteConfigAutomatically() {
+  remote_config_held_back = false;
   bool automatic = false;
   {
     std::lock_guard<std::mutex> lk(*mutex);
@@ -2076,7 +2118,9 @@ void Countly::setUpdateInterval(size_t milliseconds) {
   }
 }
 
-void Countly::addEvent(const cly::Event &event) {
+void Countly::addEvent(const cly::Event &event) { addEventOfVisit(event, consent_module->visit()); }
+
+void Countly::addEventOfVisit(const cly::Event &event, unsigned long long visit) {
   std::string eventKey = event.getKey();
   if (!is_sdk_initialized) {
     log(LogLevel::WARNING, "[Countly] addEvent, SDK is not initialized.");
@@ -2188,7 +2232,10 @@ void Countly::addEvent(const cly::Event &event) {
   }
 
   const std::string currentViewId = views_module->currentViewId();
-  std::unique_lock<std::mutex> lk(*mutex);
+  std::unique_lock<std::mutex> lk = lockForVisit(visit);
+  if (!lk) {
+    return;
+  }
   if (!object.contains("id")) {
     object["id"] = cly::utils::generateEventID();
   }
@@ -2204,7 +2251,7 @@ void Countly::addEvent(const cly::Event &event) {
     }
   }
 
-  if (use_sqlite_storage) {
+  if (areEventsStored()) {
     addEventToSqlite(filteredEvent);
   } else {
     event_queue.push_back(filteredEvent.serialize());
@@ -2215,6 +2262,15 @@ void Countly::addEvent(const cly::Event &event) {
   } else {
     checkAndSendEventToRQ();
   }
+}
+
+std::unique_lock<std::mutex> Countly::lockForVisit(unsigned long long visit) {
+  std::unique_lock<std::mutex> lk(*mutex);
+  if (consent_module->visit() != visit) {
+    lk.unlock();
+    log(LogLevel::DEBUG, "[Countly] lockForVisit, the consent was removed or another user followed during the call, so it records nothing.");
+  }
+  return lk;
 }
 
 bool Countly::IsSessionRunning() {
@@ -2244,38 +2300,35 @@ nlohmann::json Countly::deviceMetrics() {
 }
 
 void Countly::checkAndSendEventToRQ() {
-  nlohmann::json events = nlohmann::json::array();
   int queueSize = checkEQSize();
   // if queue size could not be get return early
   if (queueSize < 0) {
     return;
   }
-  // unique_lock so the mutex is released on scope exit, including when
-  // sendEventsToRQ throws; unlock/re-acquire around the self-locking
-  // fillEventsIntoJson().
-  std::unique_lock<std::mutex> lk(*mutex);
+  std::lock_guard<std::mutex> lk(*mutex);
   const int threshold = static_cast<int>(std::min(configurationModule->getEventQueueSizeLimit(), static_cast<unsigned int>(COUNTLY_MAX_EVENT_QUEUE_SIZE)));
-  if (use_sqlite_storage) {
-    if (queueSize >= threshold) {
-      log(LogLevel::DEBUG, "[Countly] checkAndSendEventToRQ, Event queue threshold is reached");
-      std::string event_ids;
+  if (queueSize >= threshold) {
+    log(LogLevel::DEBUG, std::string("[Countly] checkAndSendEventToRQ, Event queue threshold is reached") + (areEventsStored() ? "" : ", sending the events to the request queue"));
+    queueWaitingEvents();
+  }
+}
 
-      // fetch events up to the threshold from the database
-      lk.unlock();
-      fillEventsIntoJson(events, event_ids);
-      lk.lock();
-      // send them to request queue
-      sendEventsToRQ(events);
-      // remove them from database
+bool Countly::areEventsStored() const { return use_sqlite_storage && !consent_module->isUndecided(); }
+
+void Countly::queueWaitingEvents() {
+  nlohmann::json events = nlohmann::json::array();
+  if (areEventsStored()) {
+    std::string event_ids;
+    readStoredEvents(events, event_ids);
+    sendEventsToRQ(events);
+    if (!event_ids.empty()) {
+      // this is a partial clearance, we only remove the events that were sent
       removeEventWithId(event_ids);
     }
   } else {
-    if (queueSize >= threshold) {
-      log(LogLevel::DEBUG, "[Countly] checkAndSendEventToRQ, Event queue threshold is reached, sending the events to the request queue");
-      appendStoredEvents(event_queue, events, *logger);
-      sendEventsToRQ(events);
-      event_queue.clear();
-    }
+    appendStoredEvents(event_queue, events, *logger);
+    sendEventsToRQ(events);
+    event_queue.clear();
   }
 }
 
@@ -2441,6 +2494,10 @@ bool Countly::beginSessionInternal(bool automatic) {
   // early returns below and any exception (e.g. a json type_error from a
   // session_params access, or addRequestToQueue) thrown while it is held.
   std::unique_lock<std::mutex> lk(*mutex);
+  if (!hasConsent(consent::SESSIONS)) {
+    // removed on another thread since the check above
+    return false;
+  }
   log(LogLevel::INFO, "[Countly] beginSession, Starting session");
   if (configurationModule->isSessionTrackingEnabled() == false) {
     log(LogLevel::DEBUG, "[Countly] beginSession, Session tracking is disabled in server configuration, can not begin session.");
@@ -2567,30 +2624,20 @@ bool Countly::updateSessionInternal(bool automatic) {
         return false;
       }
       lk.lock();
-      began_session = true;
     }
 
-    // events array
-    nlohmann::json events = nlohmann::json::array();
-    std::string event_ids;
     lk.unlock();
     bool no_events = checkEQSize() > 0 ? false : true;
     lk.lock();
+    if (!began_session) {
+      log(LogLevel::DEBUG, "[Countly] updateSession, The session ended meanwhile.");
+      return false;
+    }
 
-    if (!no_events) {
-      if (use_sqlite_storage) {
-        lk.unlock();
-        fillEventsIntoJson(events, event_ids);
-        lk.lock();
-      } else {
-        appendStoredEvents(event_queue, events, *logger);
-      }
-    } else {
+    if (no_events) {
       log(LogLevel::DEBUG, "[Countly] updateSession, EQ empty.");
     }
-    lk.unlock();
-    auto duration = std::chrono::duration_cast<std::chrono::seconds>(getSessionDuration());
-    lk.lock();
+    auto duration = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - last_sent_session_request);
 
     // the update timer reports the session once an update interval passed; the app's own call always does
     if (!automatic || duration.count() >= configurationModule->getSessionUpdateInterval()) {
@@ -2606,18 +2653,7 @@ bool Countly::updateSessionInternal(bool automatic) {
 
     // report events if there are any to request queue
     if (!no_events) {
-      sendEventsToRQ(events);
-    }
-
-// clear event queue
-// TODO: check if we want to totally wipe the event queue in memory but not in database
-    if (use_sqlite_storage) {
-      if (!event_ids.empty()) {
-        // this is a partial clearance, we only remove the events that were sent
-        removeEventWithId(event_ids);
-      }
-    } else {
-      event_queue.clear();
+      queueWaitingEvents();
     }
   } catch (const std::exception &e) {
     std::ostringstream log_message;
@@ -2630,51 +2666,19 @@ bool Countly::updateSessionInternal(bool automatic) {
 }
 
 void Countly::packEvents() {
-  // unique_lock so the mutex is always released on scope exit, including when an
-  // exception propagates out of a call made while the lock is held.
-  std::unique_lock<std::mutex> lk(*mutex, std::defer_lock);
   try {
-    lk.lock();
-    // events array
-    nlohmann::json events = nlohmann::json::array();
-    std::string event_ids;
-    lk.unlock();
-    bool no_events = checkEQSize() > 0 ? false : true;
-    lk.lock();
-
-    if (!no_events) {
-      if (use_sqlite_storage) {
-        lk.unlock();
-        fillEventsIntoJson(events, event_ids);
-        lk.lock();
-      } else {
-        appendStoredEvents(event_queue, events, *logger);
-      }
-    } else {
+    if (checkEQSize() <= 0) {
       log(LogLevel::DEBUG, "[Countly] packEvents, EQ empty.");
+      return;
     }
-    // report events if there are any to request queue
-    if (!no_events) {
-      sendEventsToRQ(events);
-    }
-
-// clear event queue
-// TODO: check if we want to totally wipe the event queue in memory but not in database
-    if (use_sqlite_storage) {
-      if (!event_ids.empty()) {
-        // this is a partial clearance, we only remove the events that were sent
-        removeEventWithId(event_ids);
-      }
-    } else {
-      event_queue.clear();
-    }
+    std::lock_guard<std::mutex> lk(*mutex);
+    queueWaitingEvents();
   } catch (const std::exception &e) {
     std::ostringstream log_message;
     log_message << "[Countly] packEvents, error: " << e.what();
     log(LogLevel::FATAL, log_message.str());
     logger->recordLogCode("e901");
   }
-  // lk releases the mutex on scope exit if it is still held.
 }
 
 void Countly::sendEventsToRQ(const nlohmann::json &events) {
@@ -2763,7 +2767,6 @@ bool Countly::endSessionInternal(bool automatic) {
 void Countly::queueEndSession(bool automatic) {
   const auto timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(Countly::getTimestamp().time_since_epoch());
   const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
-  // getSessionDuration() takes this same mutex, so compute it inline here.
   const auto duration = std::chrono::duration_cast<std::chrono::seconds>(now - last_sent_session_request);
 
   std::map<std::string, std::string> data = {{"app_key", session_params["app_key"].get<std::string>()}, {"device_id", session_params["device_id"].get<std::string>()}, {"session_duration", std::to_string(duration.count())}, {"timestamp", std::to_string(timestamp.count())}, {"end_session", "1"}};
@@ -2794,7 +2797,7 @@ int Countly::checkEQSize() {
     return event_count;
   }
 
-  event_count = use_sqlite_storage ? checkPersistentEQSize() : checkMemoryEQSize();
+  event_count = areEventsStored() ? checkPersistentEQSize() : checkMemoryEQSize();
   return event_count;
 }
 
@@ -3139,14 +3142,6 @@ std::string Countly::calculateChecksum(const std::string &salt, const std::strin
 #endif
 }
 
-std::chrono::steady_clock::duration Countly::getSessionDuration(std::chrono::steady_clock::time_point now) {
-  std::lock_guard<std::mutex> lk(*mutex);
-  std::chrono::steady_clock::duration duration = now - last_sent_session_request;
-  return duration;
-}
-
-std::chrono::steady_clock::duration Countly::getSessionDuration() { return Countly::getSessionDuration(std::chrono::steady_clock::now()); }
-
 void Countly::updateLoop() {
   log(LogLevel::DEBUG, "[Countly][updateLoop]");
   {
@@ -3205,6 +3200,9 @@ void Countly::updateTick(std::chrono::steady_clock::time_point &last_update) {
   }
   // after stop() this is the last pass, which closes by sending
   requestModule->processQueue(mutex, stopping);
+  if (!stopping && sendHeldBackRequests() && health_check_held_back.exchange(false)) {
+    sendHealthCheck();
+  }
   saveHealthCheckOnTimer();
 }
 
@@ -3234,6 +3232,12 @@ void Countly::enableRequestCompression() {
 void Countly::sendHealthCheck() {
   if (!configuration->healthCheckEnabled) {
     log(LogLevel::DEBUG, "[Countly] sendHealthCheck, the health check is disabled, nothing is sent");
+    return;
+  }
+
+  if (consent_module->isUndecided()) {
+    log(LogLevel::DEBUG, "[Countly] sendHealthCheck, the user has not decided about the consent yet, so the health check waits");
+    health_check_held_back = true;
     return;
   }
 
@@ -3413,6 +3417,16 @@ void Countly::setConsentEnabled(const std::vector<std::string> &featureNames) {
   consent_module->setOnlyGiven(features);
 }
 
+void Countly::enableTempConsentMode() {
+  if (is_sdk_initialized) {
+    log(LogLevel::WARNING, "[Countly] enableTempConsentMode, This method can't be called after SDK initialization. Returning.");
+    return;
+  }
+
+  std::lock_guard<std::mutex> lk(*mutex);
+  configuration->tempConsentMode = true;
+}
+
 void Countly::giveConsent(const std::vector<std::string> &featureNames) { changeConsent(featureNames, true, "giveConsent"); }
 
 void Countly::removeConsent(const std::vector<std::string> &featureNames) { changeConsent(featureNames, false, "removeConsent"); }
@@ -3502,6 +3516,30 @@ void Countly::ConsentRequirementChanged() {
   }
 
   const int requiredByServer = configurationModule->getConsentRequired();
+  if (consent_module->awaitsDecision() && consent_module->requirementChangesWith(requiredByServer)) {
+    const bool lifted = consent_module->isRequired();
+    log(LogLevel::INFO, std::string("[Countly] ConsentRequirementChanged, the server ") + (lifted ? "lifted the consent requirement before the user decided." : "requires consent, and the user has not decided yet."));
+    {
+      std::lock_guard<std::mutex> lk(*mutex);
+      if (!lifted) {
+        // recorded while no consent was required, so it is sent as usual
+        queueWaitingEvents();
+        if (session_params.contains("user_details")) {
+          queueUserDetails();
+        }
+      }
+      consent_module->setRequiredByServer(requiredByServer);
+      if (lifted) {
+        storeHeldData();
+      }
+    }
+    if (lifted) {
+      startWaitingFeatures();
+    } else {
+      updateNativeCrashHandler();
+    }
+    return;
+  }
   if (!consent_active || !consent_module->requirementChangesWith(requiredByServer)) {
     consent_module->setRequiredByServer(requiredByServer);
     return;
@@ -3522,7 +3560,7 @@ void Countly::ConsentRequirementChanged() {
   consentChanged(withoutConsent, false, ConsentChangeSource::ServerRequirement);
 }
 
-bool Countly::hasConsent(const char *feature) const { return consent_module->getConsent(feature); }
+bool Countly::hasConsent(const char *feature) const { return consent_module->mayWork(feature); }
 
 bool Countly::hasEventConsent(const std::string &key) const {
   if (key == "[CLY]_view") {
@@ -3567,7 +3605,7 @@ void Countly::changeConsent(const std::vector<std::string> &names, bool given, c
     return;
   }
 
-  std::lock_guard<std::mutex> change(consent_change_mutex);
+  std::unique_lock<std::mutex> change(consent_change_mutex);
   if (is_being_disposed) {
     return;
   }
@@ -3586,6 +3624,19 @@ void Countly::changeConsent(const std::vector<std::string> &names, bool given, c
   for (const std::string &name : unknown) {
     log(LogLevel::WARNING, std::string("[Countly] ") + caller + ", [" + name + "] is neither a feature this SDK offers nor a feature group, it is ignored.");
     logger->recordLogCode("w402");
+  }
+
+  if (configuration->tempConsentMode && features.size() < consent::allFeatures().size()) {
+    log(LogLevel::WARNING, std::string("[Countly] ") + caller + ", with enableTempConsentMode() consent is given and removed for all features at once only, the call is ignored.");
+    logger->recordLogCode("w402");
+    return;
+  }
+  if (consent_module->isUndecided()) {
+    decideConsent(given);
+    const unsigned long long visit = consent_module->visit();
+    change.unlock();
+    sendNativeCrashDumps(given, visit);
+    return;
   }
 
   const std::vector<std::string> changing = consent_module->featuresToChange(features, given);
@@ -3623,6 +3674,7 @@ void Countly::consentChanged(const std::vector<std::string> &features, bool give
   }
   if (!given) {
     if (containsFeature(features, consent::CRASHES)) {
+      std::lock_guard<std::mutex> lk(*mutex);
       crash_module->forgetBreadcrumbs();
     }
     if (containsFeature(features, consent::USERS)) {
@@ -3662,7 +3714,102 @@ void Countly::consentChanged(const std::vector<std::string> &features, bool give
   }
 }
 
+void Countly::activateTempConsentMode() {
+  if (use_sqlite_storage) {
+    queueWaitingEvents();
+  }
+  consent_module->setRequiredByServer(configurationModule->getConsentRequired());
+  if (!consent_module->enableTempMode()) {
+    log(LogLevel::WARNING, "[Countly] start, with enableTempConsentMode() consent is given for all features at once only, the list given with setConsentEnabled() is ignored.");
+    logger->recordLogCode("w402");
+  }
+  requestModule->setConsentModule(consent_module);
+  configurationModule->setConsentModule(consent_module);
+  health_check->setConsentModule(consent_module);
+}
+
+void Countly::decideConsent(bool given) {
+  log(LogLevel::DEBUG, std::string("[Countly] decideConsent, the user ") + (given ? "gave the consent, what was recorded is stored" : "refused the consent, what was recorded is deleted"));
+  {
+    std::lock_guard<std::mutex> lk(*mutex);
+    if (given) {
+      consent_module->decide(true);
+      storeHeldData();
+    } else {
+      // first, so that a call in progress adds nothing to what is forgotten next
+      consent_module->decide(false);
+      forgetUndecidedUser();
+    }
+  }
+  if (consent_active) {
+    // otherwise activateConsent() queues it
+    queueConsentState();
+  }
+  if (given) {
+    startWaitingFeatures();
+  } else {
+    sendLocationErase();
+    sendHeldBackRequests();
+  }
+}
+
+void Countly::storeHeldData() {
+  requestModule->queueHeldRequests();
+#ifdef COUNTLY_USE_SQLITE
+  if (use_sqlite_storage && !event_queue.empty()) {
+    const std::string error = cly::utils::insertRows(database_path, "INSERT INTO events (event) VALUES(?);", std::vector<std::string>(event_queue.begin(), event_queue.end()));
+    if (!error.empty()) {
+      log(LogLevel::ERROR, "[Countly] storeHeldData, The events were not stored, SQLite error: " + error);
+      logger->recordLogCode("e501");
+    }
+    event_queue.clear();
+  }
+#endif
+}
+
+void Countly::forgetUndecidedUser() {
+  requestModule->dropHeldRequests();
+  event_queue.clear();
+  began_session = false;
+  previous_event_id.clear();
+  for (const char *key : {"user_details", "city", "location", "country_code", "ip_address"}) {
+    session_params.erase(key);
+  }
+  crash_module->forgetBreadcrumbs();
+  views_module->forgetViews();
+}
+
+void Countly::startWaitingFeatures() {
+  consentChanged({consent::CRASHES, consent::SESSIONS}, true, ConsentChangeSource::App);
+  remote_config_held_back = true;
+  sendHeldBackRequests();
+}
+
+bool Countly::mustHeldBackRequestsWait() {
+  if (!health_check_held_back && !remote_config_held_back && !configurationModule->isFetchHeldBack()) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lk(*mutex);
+  return consent_module->isUndecided() || requestModule->isMergeQueued();
+}
+
+bool Countly::sendHeldBackRequests() {
+  if (mustHeldBackRequestsWait()) {
+    return false;
+  }
+  if (configurationModule->isFetchHeldBack()) {
+    configurationModule->fetchConfigFromServer(nullptr);
+  }
+  if (remote_config_held_back) {
+    downloadRemoteConfigAutomatically();
+  }
+  return true;
+}
+
 void Countly::queueConsentState() {
+  if (consent_module->isUndecided()) {
+    return;
+  }
   const std::string state = consent_module->state().dump();
   log(LogLevel::DEBUG, "[Countly] queueConsentState, consent = [" + state + "]");
   std::lock_guard<std::mutex> lk(*mutex);

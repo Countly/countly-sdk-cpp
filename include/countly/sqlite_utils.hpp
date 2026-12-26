@@ -5,6 +5,7 @@
 
 #include "sqlite3.h"
 #include <string>
+#include <vector>
 
 /**
  * How long a connection waits for whoever holds the database lock before giving
@@ -44,6 +45,30 @@ inline int openDatabase(const std::string &path, sqlite3 **database) {
     sqlite3_busy_timeout(*database, COUNTLY_SQLITE_BUSY_TIMEOUT_MS);
   }
   return return_value;
+}
+
+/**
+ * Runs an INSERT statement with one parameter for each of the texts, all in one transaction.
+ *
+ * @param path: database file path
+ * @param insert: the statement
+ * @param texts: the texts, in the order of the rows
+ * @return the error of SQLite, and then no row is stored; empty when every row is stored
+ */
+inline std::string insertRows(const std::string &path, const std::string &insert, const std::vector<std::string> &texts) {
+  sqlite3 *database = nullptr;
+  sqlite3_stmt *statement = nullptr;
+  bool stored = openDatabase(path, &database) == SQLITE_OK && sqlite3_exec(database, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr) == SQLITE_OK && sqlite3_prepare_v2(database, insert.c_str(), -1, &statement, nullptr) == SQLITE_OK;
+  for (size_t index = 0; stored && index < texts.size(); index++) {
+    sqlite3_bind_text(statement, 1, texts[index].c_str(), -1, SQLITE_STATIC);
+    stored = sqlite3_step(statement) == SQLITE_DONE && sqlite3_reset(statement) == SQLITE_OK;
+  }
+  stored = stored && sqlite3_exec(database, "COMMIT;", nullptr, nullptr, nullptr) == SQLITE_OK;
+  const std::string error = stored ? std::string() : sqlite3_errmsg(database);
+  sqlite3_finalize(statement);
+  // closing rolls back a transaction that did not end
+  sqlite3_close(database);
+  return error;
 }
 
 } // namespace utils

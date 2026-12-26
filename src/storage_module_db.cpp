@@ -383,6 +383,21 @@ void StorageModuleDB::RQInsertAtEnd(const std::string &request) {
   }
 }
 
+void StorageModuleDB::RQInsertAllAtEnd(const std::vector<std::string> &requests) {
+  if (!_is_initialized) {
+    _logger->log(LogLevel::ERROR, "[Countly] [StorageModuleDB] RQInsertAllAtEnd, Module is not initialized");
+    return;
+  }
+
+  _logger->log(LogLevel::DEBUG, "[Countly] [StorageModuleDB] RQInsertAllAtEnd, requests count = " + std::to_string(requests.size()));
+#ifdef COUNTLY_USE_SQLITE
+  const std::string error = cly::utils::insertRows(_configuration->databasePath, std::string("INSERT INTO ") + REQUESTS_TABLE_NAME + " (" + REQUESTS_TABLE_REQUEST_DATA + ") VALUES(?);", requests);
+  if (!error.empty()) {
+    _logger->log(LogLevel::ERROR, "[Countly] [StorageModuleDB] RQInsertAllAtEnd, The requests were not stored, error = " + error);
+  }
+#endif
+}
+
 void StorageModuleDB::RQUpdate(long long id, const std::string &request) {
   try {
     if (!_is_initialized) {

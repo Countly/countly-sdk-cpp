@@ -199,6 +199,14 @@ public:
   virtual void addEvent(const cly::Event &event) = 0;
 
   /**
+   * Records an event, unless the number of the visit (see ConsentModule::visit()) has changed.
+   */
+  virtual void addEventOfVisit(const cly::Event &event, unsigned long long visit) {
+    (void)visit;
+    addEvent(event);
+  }
+
+  /**
    * Whether a session is running, so that the first view of a session can be marked.
    */
   virtual bool IsSessionRunning() { return false; }

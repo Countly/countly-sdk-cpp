@@ -72,7 +72,7 @@ private:
   void resetFirstView();
 
   /**
-   * Forgets the current and the previous view, after the running views were stopped for another user.
+   * Forgets the running, the current and the previous view, without recording anything.
    */
   void forgetViews();
 

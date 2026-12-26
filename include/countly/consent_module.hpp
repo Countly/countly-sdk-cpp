@@ -1,6 +1,7 @@
 #ifndef CONSENT_MODULE_HPP_
 #define CONSENT_MODULE_HPP_
 
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <string>
@@ -101,6 +102,23 @@ public:
   void setOnlyGiven(const std::vector<std::string> &features);
 
   /**
+   * Whether the user still has to decide: the temporary consent mode waits for the decision, and consent is required.
+   */
+  bool isUndecided() const;
+
+  /**
+   * Whether the feature may work now: with its consent, and while the user is undecided every feature that records. The
+   * features that work with answers of the server wait for the consent.
+   */
+  bool mayWork(const std::string &feature) const;
+
+  /**
+   * The number of the visit. In the temporary consent mode it changes when consent is removed and when another user
+   * follows, so a call that notes it before it reads anything can tell before it records whether its data may still be used.
+   */
+  unsigned long long visit() const;
+
+  /**
    * The features whose own consent flag is set, or not set when 'given' is false.
    */
   std::vector<std::string> featuresWithFlag(bool given) const;
@@ -116,13 +134,42 @@ public:
   void createGroup(const std::string &name, const std::vector<std::string> &features);
 
 private:
+  friend class Countly;
+
+  /**
+   * Turns the temporary consent mode on: from now on, the user has to decide about every feature at once. Consent that
+   * was set for every feature before counts as the decision, consent for some of them is forgotten.
+   * @return false when consent for some features was forgotten
+   */
+  bool enableTempMode();
+
+  /**
+   * Whether the temporary consent mode waits for the user's decision, also while consent is not required.
+   */
+  bool awaitsDecision() const;
+
+  /**
+   * Notes the user's decision for every feature.
+   */
+  void decide(bool given);
+
+  /**
+   * Takes the decision away, because another user follows.
+   */
+  void forgetDecision();
+
   mutable std::mutex _mutex;
   bool _requiredByApp = false;
   int _requiredByServer = -1;
   std::map<std::string, bool> _given;
   std::map<std::string, std::vector<std::string>> _groups;
+  // Both read without the lock, because every call that records asks for them, also without the temporary consent mode
+  std::atomic<bool> _tempMode{false};
+  std::atomic<unsigned long long> _visit{0};
+  bool _decided = false;
 
   bool isRequiredLocked() const;
+  bool isUndecidedLocked() const;
   bool getConsentLocked(const std::string &name) const;
 };
 } // namespace cly

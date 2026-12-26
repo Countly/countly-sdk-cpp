@@ -1,6 +1,8 @@
 #include "countly/request_module.hpp"
+#include "countly/consent_module.hpp"
 #include "countly/health_check_module.hpp"
 #include "countly/request_builder.hpp"
+#include "countly/storage_module_memory.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -11,6 +13,7 @@
 #include <limits>
 #include <list>
 #include <mutex>
+#include <numeric>
 #include <utility>
 
 #ifndef COUNTLY_USE_CUSTOM_SHA256
@@ -128,6 +131,11 @@ public:
   std::shared_ptr<LoggerModule> _logger;
   std::shared_ptr<RequestBuilder> _requestBuilder;
   std::shared_ptr<StorageModuleBase> _storageModule;
+  // Both set only in the temporary consent mode; the second one holds the requests of an undecided user
+  std::shared_ptr<ConsentModule> _consent;
+  std::shared_ptr<StorageModuleBase> _heldRequests;
+  // The time of start() in milliseconds: a merge request from before is one of an earlier run
+  const long long started = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
   RequestModuleImpl(std::shared_ptr<CountlyConfiguration> config, std::shared_ptr<LoggerModule> logger, std::shared_ptr<RequestBuilder> requestBuilder, std::shared_ptr<StorageModuleBase> storageModule)
       : _configuration(config), _logger(logger), _requestBuilder(requestBuilder), _storageModule(storageModule) {
     setServerUrl(_configuration->serverUrl, _configuration->port, _configuration->serverPath);
@@ -162,6 +170,16 @@ public:
   }
 
   ~RequestModuleImpl() { _logger.reset(); }
+
+  /**
+   * Whether the user is undecided in the temporary consent mode.
+   */
+  bool isUndecided() const { return _consent && _consent->isUndecided(); }
+
+  /**
+   * The queues in use: the request queue, and while the user is undecided the requests that wait for the decision.
+   */
+  std::vector<std::shared_ptr<StorageModuleBase>> queues() const { return isUndecided() ? std::vector<std::shared_ptr<StorageModuleBase>>{_storageModule, _heldRequests} : std::vector<std::shared_ptr<StorageModuleBase>>{_storageModule}; }
 
   /**
    * The server the requests go to, as "<URL>:<port><URL path>". The caller holds server_mutex.
@@ -262,6 +280,11 @@ bool isOlderThan(const std::string &request, unsigned int dropAgeHours) {
   const long long timestamp = requestTimestamp(request);
   return timestamp >= 0 && nowMilliseconds() - timestamp > static_cast<long long>(dropAgeHours) * 3600LL * 1000LL;
 }
+
+/**
+ * Whether the request merges the user of the previous device ID into the one of the new device ID.
+ */
+bool isMerge(const std::string &request) { return request.find("old_device_id=") != std::string::npos; }
 
 /**
  * Whether the answer to a queued request means it was delivered: a 2xx status and a JSON object with a "result".
@@ -463,16 +486,17 @@ void RequestModule::addRequestToQueue(const std::map<std::string, std::string> &
     return;
   }
 
+  const std::shared_ptr<StorageModuleBase> queue = impl->isUndecided() ? impl->_heldRequests : impl->_storageModule;
   const long long limit = config->getRequestQueueSizeLimit();
-  long long count = impl->_storageModule->RQCount();
+  long long count = queue->RQCount();
   if (count >= limit) {
     const unsigned int dropAgeHours = config->getRequestDropAgeHours();
     while (count > 0) {
-      std::shared_ptr<DataEntry> front = impl->_storageModule->RQPeekFront();
+      std::shared_ptr<DataEntry> front = queue->RQPeekFront();
       if (front->getId() < 0 || !isOlderThan(front->getData(), dropAgeHours)) {
         break;
       }
-      impl->_storageModule->RQRemoveFront(front);
+      queue->RQRemoveFront(front);
       impl->_logger->log(LogLevel::WARNING, "[Countly] [RequestModule] addRequestToQueue: A request older than the drop age of [" + std::to_string(dropAgeHours) + "] hours is removed without being sent.");
       impl->_logger->recordLogCode("w330");
       count--;
@@ -483,17 +507,40 @@ void RequestModule::addRequestToQueue(const std::map<std::string, std::string> &
     const long long toRemove = (impl->_configuration->gradualRequestCleanerEnabled ? std::min(overflow, 100LL) : overflow) + 1;
     impl->_logger->log(LogLevel::WARNING, "[Countly] [RequestModule] addRequestToQueue: Request Queue is full. Dropping the oldest [" + std::to_string(toRemove) + "] request(s).");
     for (long long index = 0; index < toRemove; index++) {
-      impl->_storageModule->RQRemoveFront();
+      queue->RQRemoveFront();
       impl->_logger->recordLogCode("w310");
     }
   }
 
   const std::string request = impl->_requestBuilder->buildRequest(data, when);
-  impl->_storageModule->RQInsertAtEnd(request);
+  queue->RQInsertAtEnd(request);
+}
+
+void RequestModule::setConsentModule(std::shared_ptr<ConsentModule> consent) {
+  impl->_consent = std::move(consent);
+  impl->_heldRequests.reset(new StorageModuleMemory(impl->_configuration, impl->_logger));
+  impl->_heldRequests->init();
+}
+
+void RequestModule::queueHeldRequests() {
+  const std::vector<std::shared_ptr<DataEntry>> held = impl->_heldRequests->RQPeekAll();
+  std::vector<std::string> requests(held.size());
+  std::transform(held.begin(), held.end(), requests.begin(), [](const std::shared_ptr<DataEntry> &request) { return request->getData(); });
+  impl->_storageModule->RQInsertAllAtEnd(requests);
+  impl->_heldRequests->RQClearAll();
+}
+
+void RequestModule::dropHeldRequests() { impl->_heldRequests->RQClearAll(); }
+
+bool RequestModule::isMergeQueued() {
+  const std::vector<std::shared_ptr<DataEntry>> queued = impl->_storageModule->RQPeekAll();
+  return std::any_of(queued.begin(), queued.end(), [this](const std::shared_ptr<DataEntry> &request) { return isMerge(request->getData()) && requestTimestamp(request->getData()) >= impl->started; });
 }
 
 void RequestModule::clearRequestQueue() {
-  impl->_storageModule->RQClearAll();
+  for (const std::shared_ptr<StorageModuleBase> &queue : impl->queues()) {
+    queue->RQClearAll();
+  }
   impl->sending_removed = true;
 }
 
@@ -501,12 +548,14 @@ void RequestModule::setServerUrl(const std::string &url, unsigned int port, cons
 
 void RequestModule::replaceAppKeysInQueue(const std::string &appKey) {
   const std::string encodedKey = RequestBuilder::encodeURL(appKey);
-  for (const std::shared_ptr<DataEntry> &request : impl->_storageModule->RQPeekAll()) {
-    std::string data = request->getData();
-    std::string::size_type start, length;
-    if (findAppKey(data, start, length) && data.compare(start, length, encodedKey) != 0) {
-      data.replace(start, length, encodedKey);
-      impl->_storageModule->RQUpdate(request->getId(), data);
+  for (const std::shared_ptr<StorageModuleBase> &queue : impl->queues()) {
+    for (const std::shared_ptr<DataEntry> &request : queue->RQPeekAll()) {
+      std::string data = request->getData();
+      std::string::size_type start, length;
+      if (findAppKey(data, start, length) && data.compare(start, length, encodedKey) != 0) {
+        data.replace(start, length, encodedKey);
+        queue->RQUpdate(request->getId(), data);
+      }
     }
   }
 }
@@ -514,17 +563,19 @@ void RequestModule::replaceAppKeysInQueue(const std::string &appKey) {
 long long RequestModule::removeOtherAppKeysFromQueue(const std::string &appKey) {
   const std::string encodedKey = RequestBuilder::encodeURL(appKey);
   long long removed = 0;
-  for (const std::shared_ptr<DataEntry> &request : impl->_storageModule->RQPeekAll()) {
-    const std::string &data = request->getData();
-    std::string::size_type start, length;
-    if (findAppKey(data, start, length) && data.compare(start, length, encodedKey) == 0) {
-      continue;
+  for (const std::shared_ptr<StorageModuleBase> &queue : impl->queues()) {
+    for (const std::shared_ptr<DataEntry> &request : queue->RQPeekAll()) {
+      const std::string &data = request->getData();
+      std::string::size_type start, length;
+      if (findAppKey(data, start, length) && data.compare(start, length, encodedKey) == 0) {
+        continue;
+      }
+      queue->RQRemove(request->getId());
+      if (queue == impl->_storageModule && request->getId() == impl->sending_id) {
+        impl->sending_removed = true;
+      }
+      removed++;
     }
-    impl->_storageModule->RQRemove(request->getId());
-    if (request->getId() == impl->sending_id) {
-      impl->sending_removed = true;
-    }
-    removed++;
   }
   return removed;
 }
@@ -626,7 +677,7 @@ void RequestModule::processQueue(std::shared_ptr<std::mutex> mutex, bool closing
           impl->_storageModule->RQRemoveFront(data);
         }
         processedRequestsCounter++;
-        mergeDelivered = data->getData().find("old_device_id=") != std::string::npos;
+        mergeDelivered = isMerge(data->getData());
 
         if (!closing && config->isBackoffEnabled()) {
           const long long timestamp = requestTimestamp(data->getData());
@@ -668,7 +719,15 @@ void RequestModule::processQueue(std::shared_ptr<std::mutex> mutex, bool closing
   impl->is_queue_being_processed = false;
 }
 
-HTTPResponse RequestModule::sendImmediate(const std::string &path, const std::string &data) { return impl->send(path, data + "&rr=" + std::to_string(std::max(0LL, RQSize())), false); }
+HTTPResponse RequestModule::sendImmediate(const std::string &path, const std::string &data) {
+  if (impl->isUndecided()) {
+    impl->_logger->log(LogLevel::DEBUG, "[Countly] [RequestModule] sendImmediate, The user has not decided about the consent yet, so the request is not sent.");
+    HTTPResponse response;
+    response.success = false;
+    return response;
+  }
+  return impl->send(path, data + "&rr=" + std::to_string(std::max(0LL, impl->_storageModule->RQCount())), false);
+}
 
 HTTPResponse RequestModule::sendHTTP(std::string path, std::string data) { return impl->send(std::move(path), std::move(data), false); }
 
@@ -950,7 +1009,10 @@ HTTPResponse RequestModule::RequestModuleImpl::transmit(const std::string &path,
   return response;
 #endif
 }
-long long RequestModule::RQSize() { return impl->_storageModule->RQCount(); }
+long long RequestModule::RQSize() {
+  const std::vector<std::shared_ptr<StorageModuleBase>> queues = impl->queues();
+  return std::accumulate(queues.begin(), queues.end(), 0LL, [](long long size, const std::shared_ptr<StorageModuleBase> &queue) { return size + queue->RQCount(); });
+}
 
 void RequestModule::setConfigurationProvider(std::weak_ptr<ConfigurationProvider> provider) { _configProvider = std::move(provider); }
 

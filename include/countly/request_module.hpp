@@ -14,6 +14,8 @@
 #include "countly/configuration_provider.hpp"
 
 namespace cly {
+class ConsentModule;
+
 class RequestModule {
 
 public:
@@ -98,6 +100,9 @@ public:
    */
   long long removeOtherAppKeysFromQueue(const std::string &appKey);
 
+  /**
+   * The number of queued requests, with those that wait for the user's decision.
+   */
   long long RQSize();
   void setConfigurationProvider(std::weak_ptr<ConfigurationProvider> provider); // try injecting
 
@@ -139,6 +144,29 @@ private:
    * built against libcurl.
    */
   static void releaseGlobalNetworking();
+
+  /**
+   * Turns the temporary consent mode on for the requests: while the user is undecided, new requests wait in memory apart
+   * from the request queue, as many as the queue may hold, and sendImmediate() sends nothing.
+   */
+  void setConsentModule(std::shared_ptr<ConsentModule> consent);
+
+  /**
+   * Moves the requests that wait for the user's decision behind the queued ones. The caller holds the mutex it passes to
+   * processQueue().
+   */
+  void queueHeldRequests();
+
+  /**
+   * Deletes the requests that wait for the user's decision. The caller holds the mutex it passes to processQueue().
+   */
+  void dropHeldRequests();
+
+  /**
+   * Whether a merge request of this run is in the request queue; one that an earlier run left does not count. The caller
+   * holds the mutex it passes to processQueue().
+   */
+  bool isMergeQueued();
 
   class RequestModuleImpl;
   std::unique_ptr<RequestModuleImpl> impl;

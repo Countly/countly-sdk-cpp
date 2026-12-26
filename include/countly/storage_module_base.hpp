@@ -96,6 +96,16 @@ public:
   virtual void RQInsertAtEnd(const std::string &request) = 0;
 
   /**
+   * Insert elements into the request queue at the end, in one step.
+   * @param requests: contents of the requests, in the order of the queue
+   */
+  virtual void RQInsertAllAtEnd(const std::vector<std::string> &requests) {
+    for (const std::string &request : requests) {
+      RQInsertAtEnd(request);
+    }
+  }
+
+  /**
    * Replace the content of a stored request, keeping its id and its place in the queue.
    * @param id: id of the request
    * @param request: new content of the request

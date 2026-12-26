@@ -13,6 +13,7 @@
 - ! Minor breaking change ! Objects in the segmentation of events are now removed with a warning, as the dashboard cannot show them.
 
 - Added user consent. With `setRequiresConsent(true)`, a feature works only after its consent is given with `setConsentEnabled`, `giveConsent`, `giveConsentAll` or `setConsent`.
+- Added `enableTempConsentMode()` to record in memory until the user gives or removes the consent for all features.
 - Added the health check feature. The SDK now sends a health check request once after `start()`; `disableHealthCheck()` turns it off.
 - Added native crash reports. With `setCrashDumpDirectory()`, the SDK sends the minidumps (`*.dmp`) in that directory as crashes at the next `start()` and deletes them.
 - Added `enableCrashReporting()` and the CMake option `COUNTLY_USE_BREAKPAD` (off by default; Windows and Linux, needs C++17) for writing a minidump when the app crashes.
