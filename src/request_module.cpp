@@ -89,10 +89,8 @@ public:
       return false;
     }
     // WinHTTP takes the body at once and sends it while it waits for the answer, so both waits get the body's time
-    const long long socket_timeout = static_cast<long long>(socket_timeout_seconds.load()) * 1000;
-    const long long body_timeout = socket_timeout + static_cast<long long>(extraSeconds) * 1000;
-    const int timeout = static_cast<int>(std::min<long long>(body_timeout, (std::numeric_limits<int>::max)()));
-    WinHttpSetTimeouts(request, static_cast<int>(socket_timeout), static_cast<int>(socket_timeout), timeout, timeout);
+    const int timeout = socketTimeoutMs(extraSeconds);
+    WinHttpSetTimeouts(request, socketTimeoutMs(), socketTimeoutMs(), timeout, timeout);
     entry = long_requests.insert(long_requests.end(), LongRequest{request, std::chrono::steady_clock::now()});
     return true;
   }
@@ -170,6 +168,26 @@ public:
   }
 
   ~RequestModuleImpl() { _logger.reset(); }
+
+  /**
+   * The seconds to connect to the server, and with WinHTTP also to send and to wait for the answer.
+   */
+  unsigned int socketTimeout() const { return _configuration->requestTimeoutSeconds > 0 ? _configuration->requestTimeoutSeconds : socket_timeout_seconds.load(); }
+
+  /**
+   * The seconds a whole request may take, without the time a large body gets on top.
+   */
+  unsigned int requestTimeout() const { return _configuration->requestTimeoutSeconds > 0 ? _configuration->requestTimeoutSeconds : request_timeout_seconds.load(); }
+
+#if defined(_WIN32) && !defined(COUNTLY_USE_CUSTOM_HTTP)
+  /**
+   * socketTimeout() plus the given seconds in milliseconds, at most what WinHTTP takes.
+   */
+  int socketTimeoutMs(long extraSeconds = 0) const {
+    const long long timeout = (static_cast<long long>(socketTimeout()) + extraSeconds) * 1000;
+    return static_cast<int>(std::min<long long>(timeout, (std::numeric_limits<int>::max)()));
+  }
+#endif
 
   /**
    * Whether the user is undecided in the temporary consent mode.
@@ -429,11 +447,12 @@ static size_t countly_curl_write_callback(void *data, size_t byte_size, size_t n
 
 #if COUNTLY_HAS_CURL && LIBCURL_VERSION_NUM >= 0x072000
 /**
- * A request of the built-in libcurl client: when it started, and whether the SDK stops.
+ * A request of the built-in libcurl client: when it started, whether the SDK stops, and the request timeout.
  */
 struct CurlTransfer {
   std::chrono::steady_clock::time_point started;
   const std::atomic<bool> *stopping;
+  std::chrono::seconds request_timeout;
 };
 
 /**
@@ -442,7 +461,7 @@ struct CurlTransfer {
  */
 static int countly_curl_progress_callback(void *data, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
   const CurlTransfer *transfer = static_cast<const CurlTransfer *>(data);
-  const bool over = transfer->stopping->load() && std::chrono::steady_clock::now() - transfer->started >= std::chrono::seconds(request_timeout_seconds.load());
+  const bool over = transfer->stopping->load() && std::chrono::steady_clock::now() - transfer->started >= transfer->request_timeout;
   return over ? 1 : 0;
 }
 #endif
@@ -451,7 +470,7 @@ void RequestModule::limitSendTime() {
 #if defined(_WIN32) && !defined(COUNTLY_USE_CUSTOM_HTTP)
   std::unique_lock<std::mutex> lock(impl->long_requests_mutex);
   impl->send_time_limited.store(true);
-  const std::chrono::seconds limit(request_timeout_seconds.load());
+  const std::chrono::seconds limit(impl->requestTimeout());
   while (true) {
     // the requests are in the order they started, so the first open one reaches the limit first
     const std::list<RequestModuleImpl::LongRequest>::iterator open = std::find_if(impl->long_requests.begin(), impl->long_requests.end(), [](const RequestModuleImpl::LongRequest &request) { return request.handle != nullptr; });
@@ -857,7 +876,7 @@ HTTPResponse RequestModule::RequestModuleImpl::transmit(const std::string &path,
   HINTERNET hRequest = nullptr;
 
   // Set way Shorter timeouts: 10 seconds each for resolving, connecting, sending and receiving (defaults: infinite, 60, 30 and 30 seconds)
-  const int socket_timeout = static_cast<int>(socket_timeout_seconds.load() * 1000);
+  const int socket_timeout = socketTimeoutMs();
   hSession = WinHttpOpen(NULL, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (hSession) {
     WinHttpSetTimeouts(hSession, socket_timeout, socket_timeout, socket_timeout, socket_timeout);
@@ -971,10 +990,10 @@ HTTPResponse RequestModule::RequestModuleImpl::transmit(const std::string &path,
     std::string full_url = full_url_stream.str();
     curl_easy_setopt(curl, CURLOPT_URL, full_url.c_str());
     // Without these, a server that stops answering holds this request, and every request queued behind it, forever
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, static_cast<long>(socket_timeout_seconds.load()));
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, static_cast<long>(request_timeout_seconds.load()) + bodySeconds(data.size()));
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, static_cast<long>(socketTimeout()));
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, static_cast<long>(requestTimeout()) + bodySeconds(data.size()));
 #if LIBCURL_VERSION_NUM >= 0x072000
-    CurlTransfer transfer{std::chrono::steady_clock::now(), &send_time_limited};
+    CurlTransfer transfer{std::chrono::steady_clock::now(), &send_time_limited, std::chrono::seconds(requestTimeout())};
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, countly_curl_progress_callback);
     curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &transfer);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);

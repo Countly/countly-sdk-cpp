@@ -697,6 +697,21 @@ void Countly::setRequestDropAgeHours(int hours) {
   configuration->requestDropAgeHours = static_cast<unsigned int>(hours);
 }
 
+void Countly::setRequestTimeoutDuration(int seconds) {
+  if (is_sdk_initialized) {
+    log(LogLevel::WARNING, "[Countly] setRequestTimeoutDuration, This method can't be called after SDK initialization. Returning.");
+    return;
+  }
+  if (seconds < 1) {
+    log(LogLevel::WARNING, "[Countly] setRequestTimeoutDuration, The timeout must be at least 1 second, so the value [" + std::to_string(seconds) + "] is ignored.");
+    logger->recordLogCode("w121");
+    return;
+  }
+
+  std::lock_guard<std::mutex> lk(*mutex);
+  configuration->requestTimeoutSeconds = static_cast<unsigned int>(seconds);
+}
+
 void Countly::disableBackoffMechanism() {
   if (is_sdk_initialized) {
     log(LogLevel::WARNING, "[Countly] disableBackoffMechanism, This method can't be called after SDK initialization. Returning.");
@@ -821,6 +836,20 @@ void Countly::setMaxValueSize(unsigned int value) {
   configuration->maxValueSize = value;
 }
 
+void Countly::setMaxValueSizePicture(unsigned int value) {
+  if (is_sdk_initialized) {
+    log(LogLevel::WARNING, "[Countly] setMaxValueSizePicture, This method can't be called after SDK initialization. Returning.");
+    return;
+  }
+  if (value < 1) {
+    log(LogLevel::WARNING, "[Countly] setMaxValueSizePicture, The limit must be at least 1, so the value [0] is ignored.");
+    logger->recordLogCode("w121");
+    return;
+  }
+  std::lock_guard<std::mutex> lk(*mutex);
+  configuration->maxValueSizePicture = value;
+}
+
 void Countly::setMaxSegmentationValues(unsigned int value) {
   if (is_sdk_initialized) {
     log(LogLevel::WARNING, "[Countly] setMaxSegmentationValues, This method can't be called after SDK initialization. Returning.");
@@ -923,7 +952,7 @@ void Countly::setUserDetails(const std::map<std::string, std::string> &value) {
                                       : SDKLimits{COUNTLY_MAX_KEY_LENGTH_DEFAULT, COUNTLY_MAX_VALUE_SIZE_DEFAULT, COUNTLY_MAX_SEGMENTATION_VALUES_DEFAULT, COUNTLY_MAX_BREADCRUMB_COUNT_DEFAULT, COUNTLY_MAX_STACK_TRACE_LINES_PER_THREAD_DEFAULT, COUNTLY_MAX_STACK_TRACE_LINE_LENGTH_DEFAULT};
   std::map<std::string, std::string> limitedDetails;
   for (const auto &kv : value) {
-    unsigned int cap = (kv.first == "picture") ? COUNTLY_MAX_VALUE_SIZE_PICTURE : lim.maxValueSize;
+    unsigned int cap = (kv.first == "picture") ? configuration->maxValueSizePicture : lim.maxValueSize;
     limitedDetails[kv.first] = cly::limits::limitValue(kv.second, cap, logger.get(), "setUserDetails", kv.first);
   }
   nlohmann::json &details = session_params["user_details"];
@@ -1072,6 +1101,33 @@ void Countly::queueUserDetails() {
 void Countly::queueUserDetails(const nlohmann::json &userDetails) {
   std::map<std::string, std::string> data = {{"app_key", session_params["app_key"].get<std::string>()}, {"device_id", session_params["device_id"].get<std::string>()}, {"user_details", userDetails.dump()}};
   requestModule->addRequestToQueue(data);
+}
+
+void Countly::recordMetrics(const std::map<std::string, std::string> &metricOverride) {
+  const unsigned long long visit = consent_module->visit();
+  if (!isCallAllowed("recordMetrics")) {
+    return;
+  }
+  log(LogLevel::INFO, "[Countly] recordMetrics, Recording the device metrics with [" + std::to_string(metricOverride.size()) + "] overrides");
+  if (!hasConsent(consent::METRICS)) {
+    log(LogLevel::DEBUG, "[Countly] recordMetrics, the 'metrics' consent is not given, the call is ignored.");
+    return;
+  }
+
+  const std::unique_lock<std::mutex> lk = lockForVisit(visit);
+  if (!lk) {
+    return;
+  }
+  nlohmann::json metrics = deviceMetrics();
+  for (const auto &metric : metricOverride) {
+    if (metric.first.empty() || metric.second.empty()) {
+      log(LogLevel::WARNING, "[Countly] recordMetrics, The metric [" + metric.first + "] has an empty key or value, so it is not used.");
+      logger->recordLogCode("w700");
+    } else {
+      metrics[metric.first] = metric.second;
+    }
+  }
+  requestModule->addRequestToQueue({{"metrics", metrics.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)}});
 }
 
 #pragma region User location

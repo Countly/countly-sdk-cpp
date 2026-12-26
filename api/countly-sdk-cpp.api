@@ -141,6 +141,7 @@ cly::Countly::hasInstance method bool (const std::string &) static public
 cly::Countly::multiplyCustomUserDetail method void (const std::string &, double) public
 cly::Countly::operator= method Countly &(Countly &&) public
 cly::Countly::operator= method void (const Countly &) public
+cly::Countly::recordMetrics method void (const std::map<std::string, std::string> &) public
 cly::Countly::removeConsent method void (const std::vector<std::string> &) public
 cly::Countly::removeConsentAll method void () public
 cly::Countly::removeDifferentAppKeysFromQueue method void () public
@@ -176,8 +177,10 @@ cly::Countly::setMaxSegmentationValues method void (unsigned int) public
 cly::Countly::setMaxStackTraceLineLength method void (unsigned int) public
 cly::Countly::setMaxStackTraceLinesPerThread method void (unsigned int) public
 cly::Countly::setMaxValueSize method void (unsigned int) public
+cly::Countly::setMaxValueSizePicture method void (unsigned int) public
 cly::Countly::setMetrics method void (const std::string &, const std::string &, const std::string &, const std::string &, const std::string &, const std::string &) public
 cly::Countly::setRequestDropAgeHours method void (int) public
+cly::Countly::setRequestTimeoutDuration method void (int) public
 cly::Countly::setRequiresConsent method void (bool) public
 cly::Countly::setSDKBehaviorSettings method void (const std::string &) public
 cly::Countly::setSalt method void (const std::string &) public
@@ -223,11 +226,13 @@ cly::CountlyConfiguration::maxSegmentationValues field unsigned int public
 cly::CountlyConfiguration::maxStackTraceLineLength field unsigned int public
 cly::CountlyConfiguration::maxStackTraceLinesPerThread field unsigned int public
 cly::CountlyConfiguration::maxValueSize field unsigned int public
+cly::CountlyConfiguration::maxValueSizePicture field unsigned int public
 cly::CountlyConfiguration::metrics field nlohmann::json public
 cly::CountlyConfiguration::port field unsigned int public
 cly::CountlyConfiguration::requestCompressionEnabled field bool public
 cly::CountlyConfiguration::requestDropAgeHours field unsigned int public
 cly::CountlyConfiguration::requestQueueThreshold field unsigned int public
+cly::CountlyConfiguration::requestTimeoutSeconds field unsigned int public
 cly::CountlyConfiguration::salt field std::string public
 cly::CountlyConfiguration::sdkBehaviorSettings field std::string public
 cly::CountlyConfiguration::sdkBehaviorSettingsUpdatesDisabled field bool public
