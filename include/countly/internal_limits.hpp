@@ -5,6 +5,7 @@
 #include "countly/logger_module.hpp"
 #include "nlohmann/json.hpp"
 
+#include <cmath>
 #include <map>
 #include <sstream>
 #include <string>
@@ -131,6 +132,46 @@ inline std::map<std::string, std::string> limitSegmentation(const std::map<std::
   }
   logDroppedEntries(dropped, lim.maxSegmentationValues, logger, where);
   return out;
+}
+
+/**
+ * Whether a segmentation can have a value, on its own or as an item of a list: a text, a finite number or a boolean.
+ */
+inline bool isSegmentationValue(const nlohmann::json &value) { return value.is_string() || value.is_boolean() || (value.is_number() && (!value.is_number_float() || std::isfinite(value.get<double>()))); }
+
+/**
+ * Removes the values a segmentation can't have, such as objects, also from lists. Each entry it changes is logged as a
+ * warning and counted as log code w206. A list that has nothing else is removed as a whole.
+ *
+ * @param segmentation: the segmentation object
+ * @param logger: logs the removed values, may be null
+ * @param where: the module and method
+ */
+inline void removeUnsupportedValues(nlohmann::json &segmentation, LoggerModule *logger, const std::string &where) {
+  for (nlohmann::json::iterator it = segmentation.begin(); it != segmentation.end();) {
+    bool keep = isSegmentationValue(it.value());
+    bool changed = !keep;
+    if (it.value().is_array()) {
+      nlohmann::json supported = nlohmann::json::array();
+      for (const nlohmann::json &item : it.value()) {
+        if (isSegmentationValue(item)) {
+          supported.push_back(item);
+        }
+      }
+      changed = supported.size() < it.value().size();
+      keep = !changed || !supported.empty();
+      it.value() = supported;
+    }
+    if (changed && logger != nullptr) {
+      logger->log(LogLevel::WARNING, "[Countly] " + where + ", The segmentation value of [" + it.key() + "] has an unsupported type and is removed. Only texts, finite numbers, booleans and lists of them can be sent.");
+      logger->recordLogCode("w206");
+    }
+    if (keep) {
+      ++it;
+    } else {
+      it = segmentation.erase(it);
+    }
+  }
 }
 
 /**

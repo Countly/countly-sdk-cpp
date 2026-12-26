@@ -10,6 +10,7 @@
 - ! Minor breaking change ! Remote config downloads no longer enroll the user in A/B tests; call `enrollABOnRCDownload()` before `start()` to keep that. With `enableRemoteConfig()`, values are now downloaded at `start()` instead of at every session start.
 - ! Minor breaking change ! Config values below their minimum, such as a queue size of 0, are now ignored with a warning instead of raised.
 - ! Minor breaking change ! `setLocation` now ignores invalid values, such as a lower case country code, with a warning.
+- ! Minor breaking change ! Objects in the segmentation of events are now removed with a warning, as the dashboard cannot show them.
 
 - Added user consent. With `setRequiresConsent(true)`, a feature works only after its consent is given with `setConsentEnabled`, `giveConsent`, `giveConsentAll` or `setConsent`.
 - Added the health check feature. The SDK now sends a health check request once after `start()`; `disableHealthCheck()` turns it off.
@@ -38,6 +39,7 @@
 - Added `disableLocation()`. A location given with `setLocation` before `start()` is now used from `start()` on.
 - Added `status_code` and `body` to `HTTPResponse`, which a custom HTTP client can fill for the health check.
 
+- Mitigated an issue where events and views recorded in the same millisecond had the same time, so the server could not know their order.
 - Mitigated an issue where `start()` without a device ID threw an exception, and `views()` or `crash()` before `start()` crashed the app.
 - Mitigated an issue where a log callback that threw an exception broke SDK calls or ended the app.
 - Mitigated an issue where no request reached a server URL with a port or a path, such as `https://example.com:8443`.
