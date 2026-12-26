@@ -1,106 +1,70 @@
 ## XX.XX.XX
-- ! Minor breaking change ! The "Consent required" option of the SDK Behavior Settings now applies. While it is on, the SDK collects nothing until the app gives consent; while it is off, the SDK works as if every consent were given, also in apps that require consent.
-- ! Minor breaking change ! The "Automatic session tracking" option of the SDK Behavior Settings now applies. While it is off, the SDK tracks no session by itself and the app's session calls work, as with `enableManualSessionControl()`; while it is on, the SDK tracks sessions also in apps that called `enableManualSessionControl()`. A change while the SDK runs ends or begins the session.
-- ! Minor breaking change ! Every request is now sent as POST, with its data in the request body. A client set with `setHTTPClient` gets `usePost` true for every request and must support POST. `alwaysUsePost` is deprecated and has no effect.
-- ! Minor breaking change ! A client set with `setHTTPClient` must return the parsed JSON answer in `data` for every request: a request counts as delivered only when the answer is a JSON object with a `result`.
-- ! Minor breaking change ! `start()` now refuses a server URL without `http://` or `https://`, without a host, with a port that is not a number from 1 to 65535, or with a query or a fragment, an empty app key and the placeholder `YOUR_APP_KEY`: it logs an error and the SDK stays off. Before, a URL without a scheme was used over plain HTTP.
-- ! Minor breaking change ! The last parameter of `start()` has no effect anymore: with automatic sessions, the SDK always updates the session on the session update interval (60 seconds by default). Before, `start()` without it sent no session updates; for none, use `enableManualSessionControl()`.
-- ! Minor breaking change ! Recorded events are moved into a request on every pass of the update loop, every 3 seconds by default (see `setUpdateInterval`). Before, `start()` without its last parameter held them until 100 were waiting. `flushEvents()` moves them at once.
-- ! Minor breaking change ! `disableSDKBehaviorSettingsUpdates()` now stops every SDK Behavior Settings request, also the one at `start()`, so that only the settings given with `setSDKBehaviorSettings` or stored earlier apply. Before, it stopped only the periodic requests.
-- ! Minor breaking change ! `beginSession`, `updateSession` and `endSession` now work only with `enableManualSessionControl()`; with automatic sessions they are ignored with a warning. A manual `updateSession()` now always reports the session duration, also when called sooner than the session update interval.
-- ! Minor breaking change ! Remote config downloads now use the current remote config request and no longer enroll the user in A/B tests; call `enrollABOnRCDownload()` before `start()` to keep enrolling. With `enableRemoteConfig()`, values are downloaded at the end of `start()`, after a device ID change and when the consent is given, instead of at every session start.
-- ! Minor breaking change ! Config values below their minimum are now ignored with a warning instead of being raised: 0 for the internal limits, `setMaxRequestQueueSize` and `setAutomaticSessionUpdateInterval`, and values below 1 for `setEventsToRQThreshold`. `setEventsToRQThreshold` also keeps values above 10000; the event queue still sends at 1000 events.
-- ! Minor breaking change ! `setLocation` no longer uses values that don't fit their form, such as a lower case country code, coordinates that are not decimal degrees or an invalid IP address; it logs a warning for each.
+- ! Minor breaking change ! The "Consent required" and "Automatic session tracking" SDK behavior settings now apply, and win over the app's own configuration.
+- ! Minor breaking change ! Every request is now sent with POST. A client set with `setHTTPClient` must support it; `alwaysUsePost` has no effect anymore.
+- ! Minor breaking change ! A client set with `setHTTPClient` must now return the parsed JSON answer in `data` for every request.
+- ! Minor breaking change ! `start()` now refuses an invalid server URL, such as one without `http://` or `https://`, an empty app key and the placeholder `YOUR_APP_KEY`.
+- ! Minor breaking change ! The last parameter of `start()` has no effect anymore. An automatic session is now always updated, every 60 seconds by default; for none, use `enableManualSessionControl()`.
+- ! Minor breaking change ! Recorded events are now sent on every update, every 3 seconds by default. Before, `start()` without its last parameter held them until 100 were waiting.
+- ! Minor breaking change ! `disableSDKBehaviorSettingsUpdates()` now stops every SDK behavior settings request, also the one at `start()`.
+- ! Minor breaking change ! `beginSession`, `updateSession` and `endSession` now work only with `enableManualSessionControl()`.
+- ! Minor breaking change ! Remote config downloads no longer enroll the user in A/B tests; call `enrollABOnRCDownload()` before `start()` to keep that. With `enableRemoteConfig()`, values are now downloaded at `start()` instead of at every session start.
+- ! Minor breaking change ! Config values below their minimum, such as a queue size of 0, are now ignored with a warning instead of raised.
+- ! Minor breaking change ! `setLocation` now ignores invalid values, such as a lower case country code, with a warning.
+- ! Minor breaking change ! Objects in the segmentation of events are now removed with a warning, as the dashboard cannot show them.
 
-- Added user consent. With `setRequiresConsent(true)` a feature works only after its consent is given, at start with `setConsentEnabled` or later with `giveConsent`, `giveConsentAll` or `setConsent`, and stops when the consent is removed with `removeConsent`, `removeConsentAll` or `setConsent`. The SDK sends every change to the server. The feature names are in `cly::consent`, and `cly::consent::allFeatures()` lists them all. `createFeatureGroup` and `setConsentFeatureGroup` handle groups of features; `getConsent` and `checkAllConsent` show the current state.
-- While consent is required, changing the device ID without merge removes all consent, so the app gives it again for the new user.
+- Added user consent. With `setRequiresConsent(true)`, a feature works only after its consent is given with `setConsentEnabled`, `giveConsent`, `giveConsentAll` or `setConsent`.
 - Added `enableTempConsentMode()` to record in memory until the user gives or removes the consent for all features.
-- Added the health check feature. The SDK now sends a health check request once after `start()`. Like any request, it updates the user's last seen time on the server.
-- Added the SDK name and version (`sdk_name` and `sdk_version`) to every request, including the remote config and SDK Behavior Settings fetches. Before, only the begin session request carried them.
-- Added `multiplyCustomUserDetail` for multiplying the numeric value of a custom user property on the server.
+- Added the health check feature. The SDK now sends a health check request once after `start()`; `disableHealthCheck()` turns it off.
+- Added native crash reports. With `setCrashDumpDirectory()`, the SDK sends the minidumps (`*.dmp`) in that directory as crashes at the next `start()` and deletes them.
+- Added `enableCrashReporting()` and the CMake option `COUNTLY_USE_BREAKPAD` (off by default; Windows and Linux, needs C++17) for writing a minidump when the app crashes.
+- Added `setCrashFilterCallback` for changing or dropping crash reports, and `setCustomCrashSegmentation` for segmentation added to every crash report.
+- Added `enableRequestCompression()` for sending requests gzip-compressed to servers that support it. It needs the CMake option `COUNTLY_USE_ZLIB` (vcpkg feature `compression`, Conan option `with_zlib`).
+- Added the backoff mechanism: sending pauses for a while when the server answers slowly. `disableBackoffMechanism()` turns it off.
+- Added device ID generation. When the app gives no device ID before `start()`, the SDK generates one; `getDeviceID()` and `getDeviceIDType()` return the ID in use.
+- Added `setClearStoredDeviceID()`. With `false`, SQLite builds keep the device ID between starts.
+- `setDeviceID(id)` after `start()` now merges a generated device ID into the new one, and changes an ID the app gave without merge.
+- Added the device ID type to every request, so users whose device ID the app provides are now counted as identified on the dashboard.
+- Added the operating system name and version to the device metrics, also for apps that never called `setMetrics`.
+- Added event and view IDs to events and crash reports.
+- Added `multiplyCustomUserDetail` for multiplying a numeric custom user property.
 - Added `changeServerUrl` to change the server URL after init.
 - Added `changeAppKey` to change the app key after init.
 - Added `flushQueues` to clear the request and event queues.
 - Added `replaceAllAppKeysInQueueWithCurrentAppKey` to give the queued requests the current app key.
 - Added `removeDifferentAppKeysFromQueue` to remove the queued requests of other app keys.
 - Added `attemptToSendStoredRequests` to send the stored requests now.
-- Added `disableHealthCheck()` for turning off the health check request.
-- Added `status_code` and `body` to `HTTPResponse`. A custom HTTP client can fill them so that the health check reports the last request the server refused; a client that leaves them empty works as before.
-- Calls made before `start()`, a second `start()`, beginning a session that already runs and ending one that does not are now logged at warning level. Failed and non-JSON server answers, and session calls ignored because the SDK Behavior Settings turned session tracking off, are now logged at debug level.
-- Added device ID generation: when the app gives no device ID before `start()`, the SDK generates one, a new one at every start (see `setClearStoredDeviceID`). `getDeviceID()` and `getDeviceIDType()` return the device ID in use and where it came from.
-- Every request carries the device ID type (`t`); the server counts users whose device ID the app gave as known users, so the dashboard's known user count can grow.
-- After `start()`, `setDeviceID(id)` merges a generated device ID into the new one, as for a user who logs in, and changes a device ID the app gave without merge; `setDeviceID(id, same_user)` still decides explicitly.
-- Feedback answers (`[CLY]_nps`, `[CLY]_survey`, `[CLY]_star_rating`) and `[CLY]_push_action` events are now moved into a request as soon as they are recorded.
-- Added `setClearStoredDeviceID()`. By default `start()` uses the device ID given with `setDeviceID`, or a new generated one. With `setClearStoredDeviceID(false)`, SQLite builds keep the device ID between starts, and a stored device ID wins over one given before `start()` (with a warning).
-- Added the app version (`av`) and the number of waiting requests (`rr`) to every request.
-- Added the operating system name and version (`_os`, `_os_version`) to the device metrics the SDK sends; values given with `setMetrics` still win. Apps that never called `setMetrics` now show their platform and operating system version on the dashboard.
-- Added event IDs: every event carries its own ID and the current view (`cvid`), custom events the previous custom event (`peid`), view events the previous view (`pvid`) and the platform (`segment`), and crash reports the current view (`_cvid`).
-- Added `setFailedRequestCooldown`: a failed request is tried again after this cool-down, 60 seconds by default, instead of on every update.
-- Added `setRequestDropAgeHours` and the server's "dort" setting for dropping stored requests older than the given age.
-- Added the backoff mechanism: when the server answers slowly, sending pauses for a while. `disableBackoffMechanism()` turns it off, and the SDK Behavior Settings can configure it. `stop()` doesn't wait for a pause: it sends the waiting requests before the SDK stops.
-- Added gradual trimming of a request queue far over its size limit, at most 100 requests at a time; `disableGradualRequestCleaner()` drops the whole overflow at once.
-- Added `setCrashFilterCallback` for changing or dropping crash reports before they are queued, and `setCustomCrashSegmentation` for segmentation added to every crash report.
+- Added `setFailedRequestCooldown` for the wait after a failed request, 60 seconds by default.
+- Added `setRequestDropAgeHours` for dropping stored requests older than the given age.
+- Added gradual trimming of a request queue over its size limit; `disableGradualRequestCleaner()` turns it off.
 - Added `crash().clearBreadcrumbs()`, `views().stopAllViews()`, and segmentation for `closeViewWithName` and `closeViewWithID`.
 - Added `disableLocation()`. A location given with `setLocation` before `start()` is now used from `start()` on.
-- Added `setCrashDumpDirectory()` for native crashes. At `start()` the SDK sends every minidump (`*.dmp`) in that directory as an unhandled crash with `_native_cpp`, then deletes the file. Only the default instance handles native crashes.
-- Use a crash dump directory that only the app writes: the SDK sends and deletes every dump in it, and never reads a link in it.
-- Processes of an app that share a crash dump directory send each dump once.
-- With requests kept in memory (no `COUNTLY_USE_SQLITE` database), `start()` logs a warning while a crash dump directory is set: a crash whose request is not sent before the app ends is lost.
-- A native crash dump is sent Base64-encoded in `_error` and is never cut by the internal limits. Without the "crashes" consent it is deleted unsent; while the SDK behavior setting "Allow Crash Tracking" (`crt`) is off, it stays for a later start.
-- A native crash dump that the SDK can't delete, such as a read-only file, stays and is not sent, because each start would send it again. The SDK logs an error.
-- A native crash is sent with the time of the crash from the dump's header, not the time of the next start.
-- Before a Linux dump is sent, its command line and environment are overwritten with zero bytes, because they can carry secrets such as tokens. The SDK's Linux handler also replaces the values on the thread stacks that are no pointers.
-- A native crash dump larger than 10 MB is deleted without being sent and logged as an error: such a file is usually a full memory dump, not a minidump.
-- Added `CrashData::nativeCrash`, true when the crash filter sees a native crash dump: its stack trace is the Base64-encoded minidump and must stay unchanged.
-- Added `enableCrashReporting()` and the CMake option `COUNTLY_USE_BREAKPAD` (off by default; Windows and Linux). The SDK's Breakpad handler writes a minidump on a crash, then calls the handler that was installed before it.
-- `start()` logs a warning when `enableCrashReporting()` was called without `setCrashDumpDirectory()`: without a directory, the SDK captures no native crash.
-- A crash dump directory takes the dumps of the SDK's handler or of another tool, such as the LocalDumps of Windows Error Reporting, but not of both: the SDK's handler passes each crash on, so the other tool writes a second dump of the same crash.
-- Once installed, the SDK's crash handler stays in the process. `stop()`, a removed "crashes" consent and the server's settings only turn it off, so that crash handlers that other code installs later are never replaced. Its dump directory stays the one of its first start.
-- Keep the SDK's library loaded once its crash handler is installed: after `FreeLibrary()` or `dlclose()`, a crash would call into the unloaded library.
-- The vendored Breakpad client is compiled under names of its own and is not exported from the SDK's library, so an app can link its own Breakpad next to it.
-- On Linux, a stack overflow gives a dump only on a thread with a separate signal stack: the thread that turns the handler on gets one, other threads of the app set their own with `sigaltstack`.
-- On Windows, `abort()`, pure virtual calls and invalid C runtime parameters give a dump only in code that uses the same C runtime DLL as the SDK, not with the static runtime (`/MT`). On 64-bit Windows, such a dump starts at the frame that called `abort()`, not in the SDK's handler.
-- On Windows, the handler gets no fail-fast crash, such as heap corruption that Windows finds, a failed `/GS` stack check or `__fastfail()`: Windows ends the process before a handler in the process runs.
-- With MinGW, the process ends with exit code 3 right after the dump of an `abort()`, an uncaught exception or a pure virtual call.
-- MinGW builds capture native crashes, but `dump_syms` can't make symbols that match their dumps, because MinGW binaries carry no debug ID.
-- Requests are built with fewer copies of their data, so a large request, such as one with a native crash dump, needs less memory.
-- The minidumps of the SDK's crash handler hold the breadcrumbs and the app version of the crash moment. The SDK behavior setting "Allow Automatic Crash Reporting" (`acr`) turns the handler on and off.
-- The vendored Breakpad client (`vendor/breakpad`, updated with `scripts/update_breakpad.py`) needs a C++17 compiler; the SDK itself still builds with C++14.
-- Added `enableRequestCompression()` for sending request bodies of 1 KB to 1 MB compressed with gzip. The SDK compresses only after the server's SDK Behavior Settings answer says that it reads compressed bodies, so other servers keep getting plain requests.
-- Added the CMake option `COUNTLY_USE_ZLIB` (vcpkg feature `compression`, Conan option `with_zlib`), which links zlib for `enableRequestCompression()`. It is off by default; in a build without it the call logs a warning and requests stay plain.
-- With request compression, a client set with `setHTTPClient` gets `?content_encoding=gzip` at the end of the path and the gzip data, which contains zero bytes, as `data`: it must send all `data.size()` bytes.
+- Added `status_code` and `body` to `HTTPResponse`, which a custom HTTP client can fill for the health check.
 
-- Mitigated an issue where reaching the event queue threshold logged a warning that events were dropped, although they were sent.
-- Mitigated an issue where a view that was open during a device ID change without merge was ended under the new device ID.
-- Mitigated an issue where session starts let the server work out the user's location from the IP address while the SDK Behavior Settings turned location tracking off.
-- Mitigated an issue where `start()` threw an exception when the app had set no device ID.
-- Mitigated an issue where calling `views()` or `crash()` before `start()` crashed the app.
+- Mitigated an issue where events and views recorded in the same millisecond had the same time, so the server could not know their order.
+- Mitigated an issue where `start()` without a device ID threw an exception, and `views()` or `crash()` before `start()` crashed the app.
 - Mitigated an issue where a log callback that threw an exception broke SDK calls or ended the app.
-- Mitigated an issue where a segmentation whitelist or blacklist in the SDK Behavior Settings removed the names of views, so the views were missing from the dashboard.
-- Mitigated an issue where, while the SDK Behavior Settings turned session tracking off, setting user details or changing the device ID blocked for 15 seconds and then deleted the waiting events, and a running session never ended.
-- Mitigated an issue where any 2xx answer, such as a proxy's HTML page, counted as delivered, so the request was deleted.
-- Mitigated an issue where a negative event count was sent as a very large number. Counts below 1 now become 1, and events with an empty key are ignored, with a warning.
-- Mitigated an issue where an empty device ID was accepted and the server rejected every request.
-- Mitigated an issue where `stop()` left the session open; it now sends the waiting events and ends the session before the SDK stops.
-- Mitigated an issue where crash reports lacked the operating system and app version, so the server rejected them. A crash without a stack trace is now ignored with a warning.
-- Mitigated an issue where breadcrumbs stayed after a crash and appeared in the next crash report.
-- Mitigated an issue where an event timed with `startTimer` and `stopTimer` was recorded at its start instead of its end.
-- Mitigated an issue where only the first view after `start()` was marked as the first view of a session, also without a running session.
-- Mitigated an issue where custom view segmentation could replace the view's own keys, and `closeViewWithName` closed any one of several views with that name instead of the last one started.
-- Mitigated an issue where a setting removed from the SDK Behavior Settings kept its last server value until the next start.
-- Mitigated an issue where an empty blacklist in the SDK Behavior Settings switched off the matching whitelist.
-- Mitigated an issue where events with a `[CLY]_` key the SDK does not know skipped the custom event switch, the event filters and the size limits.
-- Mitigated an issue where `setSDKBehaviorSettings` ignored settings given as a copied server answer, and kept the given settings like a server answer for later starts.
-- Mitigated an issue where the periodic settings fetch used the device ID from `start()`. The settings are now also fetched after a device ID change.
-- Mitigated an issue where remote config values downloaded for the previous user stayed after a device ID change.
-- Mitigated an issue where a separate location request carried the IP address.
-- Mitigated an issue where values cut to the internal limits were not logged.
-- Mitigated an issue where `setUserDetails` and `setCustomUserDetails` called before `start()` logged that the call was ignored, although the details are sent with the first session.
-- Mitigated an issue where a C++ standard set with `CMAKE_CXX_STANDARD`, for example by a Conan profile, was ignored and the SDK was always compiled as C++14. C++14 stays the default and the minimum.
-- Mitigated an issue where a server URL with a port or a path, such as `https://example.com:8443` or `https://example.com/countly`, was accepted but no request reached the server. A port in the URL now wins over the port argument, with a warning when they differ.
-- Mitigated an issue where user details given before `start()` replaced each other, so that for example custom properties set with `setCustomUserDetails` were lost after a `setUserDetails` call.
-- Mitigated an issue where events that an earlier start left in the SQLite database were sent under the device ID of the next start.
+- Mitigated an issue where no request reached a server URL with a port or a path, such as `https://example.com:8443`.
+- Mitigated an issue where an answer that did not come from Countly, such as a proxy's HTML page, counted as delivered, so the request was lost.
 - Mitigated an issue where a large request failed on a slow connection at every attempt and held back the requests behind it.
+- Mitigated an issue where `stop()` left the session open and did not send the waiting events.
+- Mitigated an issue where, while SDK behavior settings turned session tracking off, setting user details or changing the device ID blocked for 15 seconds and deleted the waiting events.
+- Mitigated an issue where a setting removed from SDK behavior settings stayed in use until the next start.
+- Mitigated an issue where segmentation filters in SDK behavior settings removed the names of views, so the views were missing from the dashboard.
+- Mitigated an issue where an empty blacklist in SDK behavior settings switched off the matching whitelist.
+- Mitigated an issue where `setSDKBehaviorSettings` ignored settings given as a copied server answer.
+- Mitigated an issue where the server located users by their IP address while SDK behavior settings turned location tracking off.
+- Mitigated an issue where an empty device ID was accepted and the server rejected every request.
+- Mitigated an issue where a view that was open during a device ID change without merge was ended under the new device ID.
+- Mitigated an issue where remote config values of the previous user stayed after a device ID change.
+- Mitigated an issue where events that an earlier start left in the SQLite database were sent under the device ID of the next start.
+- Mitigated an issue where user details given before `start()` replaced each other.
+- Mitigated an issue where a negative event count was sent as a very large number.
+- Mitigated an issue where an event timed with `startTimer` and `stopTimer` was recorded at its start instead of its end.
+- Mitigated an issue where only the first view after `start()` was marked as the first view of a session.
+- Mitigated an issue where `closeViewWithName` could close the wrong one of several views with the same name, and custom segmentation could replace the view's own keys.
+- Mitigated an issue where crash reports lacked the operating system and app version, so the server rejected them.
+- Mitigated an issue where the breadcrumbs of a crash appeared again in the next crash report.
+- Mitigated an issue where a C++ standard set with `CMAKE_CXX_STANDARD` was ignored and the SDK was always compiled as C++14.
 
 ## 26.8.1
 - ! Minor breaking change ! Builds now stop with a clear error when the SDK headers find a nlohmann/json older than 3.11 first on the include path, instead of mixing two versions of the library.
