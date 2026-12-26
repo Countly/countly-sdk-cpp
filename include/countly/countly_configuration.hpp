@@ -110,6 +110,11 @@ struct CountlyConfiguration {
   unsigned int requestDropAgeHours = 0;
 
   /**
+   * Seconds a request of the built-in HTTP client waits for the server, 0 for its default time limits.
+   */
+  unsigned int requestTimeoutSeconds = 0;
+
+  /**
    * Whether sending pauses for a while after the server answered slowly.
    */
   bool backoffMechanismEnabled = true;
@@ -164,6 +169,11 @@ struct CountlyConfiguration {
   unsigned int maxSegmentationValues = COUNTLY_MAX_SEGMENTATION_VALUES_DEFAULT;
   unsigned int maxStackTraceLinesPerThread = COUNTLY_MAX_STACK_TRACE_LINES_PER_THREAD_DEFAULT;
   unsigned int maxStackTraceLineLength = COUNTLY_MAX_STACK_TRACE_LINE_LENGTH_DEFAULT;
+
+  /**
+   * The limit of the user detail "picture". The SDK Behavior Settings don't change it.
+   */
+  unsigned int maxValueSizePicture = COUNTLY_MAX_VALUE_SIZE_PICTURE;
 
   /**
    * Set to send all requests made to the Countly server using HTTP POST.

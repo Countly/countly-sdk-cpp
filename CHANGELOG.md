@@ -35,6 +35,9 @@
 - Added `attemptToSendStoredRequests` to send the stored requests now.
 - Added `setFailedRequestCooldown` for the wait after a failed request, 60 seconds by default.
 - Added `setRequestDropAgeHours` for dropping stored requests older than the given age.
+- Added `setRequestTimeoutDuration` to set how long a request waits for the server.
+- Added `setMaxValueSizePicture` to set the longest `picture` user detail. The default is 4096 characters.
+- Added `recordMetrics` to send the device metrics without a session.
 - Added gradual trimming of a request queue over its size limit; `disableGradualRequestCleaner()` turns it off.
 - Added `crash().clearBreadcrumbs()`, `views().stopAllViews()`, and segmentation for `closeViewWithName` and `closeViewWithID`.
 - Added `disableLocation()`. A location given with `setLocation` before `start()` is now used from `start()` on.
