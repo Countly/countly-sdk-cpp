@@ -11,6 +11,7 @@
 - ! Minor breaking change ! Remote config downloads now use the current remote config request and no longer enroll the user in A/B tests; call `enrollABOnRCDownload()` before `start()` to keep enrolling. With `enableRemoteConfig()`, values are downloaded at the end of `start()`, after a device ID change and when the consent is given, instead of at every session start.
 - ! Minor breaking change ! Config values below their minimum are now ignored with a warning instead of being raised: 0 for the internal limits, `setMaxRequestQueueSize` and `setAutomaticSessionUpdateInterval`, and values below 1 for `setEventsToRQThreshold`. `setEventsToRQThreshold` also keeps values above 10000; the event queue still sends at 1000 events.
 - ! Minor breaking change ! `setLocation` no longer uses values that don't fit their form, such as a lower case country code, coordinates that are not decimal degrees or an invalid IP address; it logs a warning for each.
+- ! Minor breaking change ! Objects in the segmentation of events are now removed with a warning, as the dashboard cannot show them. Use texts, numbers, booleans or lists of them.
 
 - Added user consent. With `setRequiresConsent(true)` a feature works only after its consent is given, at start with `setConsentEnabled` or later with `giveConsent`, `giveConsentAll` or `setConsent`, and stops when the consent is removed with `removeConsent`, `removeConsentAll` or `setConsent`. The SDK sends every change to the server. The feature names are in `cly::consent`, and `cly::consent::allFeatures()` lists them all. `createFeatureGroup` and `setConsentFeatureGroup` handle groups of features; `getConsent` and `checkAllConsent` show the current state.
 - While consent is required, changing the device ID without merge removes all consent, so the app gives it again for the new user.
@@ -69,6 +70,7 @@
 - Added the CMake option `COUNTLY_USE_ZLIB` (vcpkg feature `compression`, Conan option `with_zlib`), which links zlib for `enableRequestCompression()`. It is off by default; in a build without it the call logs a warning and requests stay plain.
 - With request compression, a client set with `setHTTPClient` gets `?content_encoding=gzip` at the end of the path and the gzip data, which contains zero bytes, as `data`: it must send all `data.size()` bytes.
 
+- Mitigated an issue where events and views recorded in the same millisecond had the same time, so the server could not know their order.
 - Mitigated an issue where reaching the event queue threshold logged a warning that events were dropped, although they were sent.
 - Mitigated an issue where a view that was open during a device ID change without merge was ended under the new device ID.
 - Mitigated an issue where session starts let the server work out the user's location from the IP address while the SDK Behavior Settings turned location tracking off.

@@ -2123,6 +2123,12 @@ void Countly::addEvent(const cly::Event &event) {
   // Copy the event so we can apply segmentation filters without modifying the caller's object
   cly::Event filteredEvent = event;
   validateEventValues(filteredEvent.object, eventKey, *logger);
+  if (filteredEvent.hasSegmentation()) {
+    cly::limits::removeUnsupportedValues(filteredEvent.object["segmentation"], logger.get(), "addEvent");
+    if (filteredEvent.object["segmentation"].empty()) {
+      filteredEvent.clearSegmentation();
+    }
+  }
 
   // Apply segmentation filters (only for custom events)
   if (!isInternalEvent && filteredEvent.hasSegmentation()) {
