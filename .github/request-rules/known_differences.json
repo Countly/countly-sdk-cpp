@@ -1,0 +1,3 @@
+[
+  {"scenario": "parity", "rule": "user-details", "reason": "The API takes text only, and each of its two calls sends a request of its own. The server turns the text of numbers into numbers."}
+]
