@@ -332,10 +332,12 @@ TEST_CASE("request scenario: user-change") {
     countly.beginSession();
     countly.views().openView("Home");
     settle(countly);
+    countly.crash().addBreadcrumb("step of the old user");
     countly.setCustomUserDetails({{"color", "red"}});
     countly.setDeviceID("parity-device-002", false);
     countly.RecordEvent("of_new_user", 1);
     countly.setCustomUserDetails({{"size", "1"}});
+    countly.crash().recordException("of the new user", "of the new user\n  at the scenario", false, {{"_os", "parity-os"}, {"_app_version", "1.0"}});
     countly.endSession();
   });
 }
