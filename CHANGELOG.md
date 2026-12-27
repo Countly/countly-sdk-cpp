@@ -67,6 +67,7 @@
 - Mitigated an issue where `closeViewWithName` could close the wrong one of several views with the same name, and custom segmentation could replace the view's own keys.
 - Mitigated an issue where crash reports lacked the operating system and app version, so the server rejected them.
 - Mitigated an issue where the breadcrumbs of a crash appeared again in the next crash report.
+- Mitigated an issue where a crash report could carry the breadcrumbs of the previous user after a device ID change without merge.
 - Mitigated an issue where a C++ standard set with `CMAKE_CXX_STANDARD` was ignored and the SDK was always compiled as C++14.
 
 ## 26.8.1

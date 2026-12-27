@@ -396,6 +396,9 @@ TEST_CASE("request scenario: consent-removed") {
     countly.giveConsent(features);
     countly.RecordEvent("after_all", 1);
     countly.crash().recordException("after all", "after all\n  at the scenario", false, {{"_os", "parity-os"}, {"_app_version", "1.0"}});
+    countly.removeConsent({"sessions"});
+    countly.giveConsent({"sessions"});
+    countly.beginSession();
     countly.endSession();
   });
 }

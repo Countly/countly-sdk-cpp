@@ -937,6 +937,11 @@ void Countly::setMetrics(const std::string &os, const std::string &os_version, c
 }
 
 void Countly::setUserDetails(const std::map<std::string, std::string> &value) {
+  if (value.empty()) {
+    log(LogLevel::WARNING, "[Countly] setUserDetails, There are no details to set, the call is ignored.");
+    logger->recordLogCode("w700");
+    return;
+  }
   const unsigned long long visit = consent_module->visit();
   // unique_lock so the mutex is released on scope exit, including on a throwing
   // json/map/addRequestToQueue op; unlock/relock around the self-locking flushEvents().
@@ -981,6 +986,11 @@ void Countly::setUserDetails(const std::map<std::string, std::string> &value) {
 }
 
 void Countly::setCustomUserDetails(const std::map<std::string, std::string> &value) {
+  if (value.empty()) {
+    log(LogLevel::WARNING, "[Countly] setCustomUserDetails, There are no properties to set, the call is ignored.");
+    logger->recordLogCode("w700");
+    return;
+  }
   const unsigned long long visit = consent_module->visit();
   // unique_lock so the mutex is released on scope exit, including on a throwing
   // json/map/addRequestToQueue op; unlock/re-acquire around the self-locking flushEvents().
@@ -1622,7 +1632,7 @@ void Countly::_changeDeviceIdWithMerge(const std::string &value) {
   session_params.erase("old_device_id");
 }
 
-/* Change device ID without merge after SDK has been initialized. Running views, events and user details that are still waiting are sent for the old device ID first, then all consent is removed without telling the server. What was recorded for an undecided user is deleted instead.*/
+/* Change device ID without merge after SDK has been initialized. Running views, events and user details that are still waiting are sent for the old device ID first, then all consent is removed without telling the server and the breadcrumbs are cleared. What was recorded for an undecided user is deleted instead.*/
 void Countly::_changeDeviceIdWithoutMerge(const std::string &value) {
   std::lock_guard<std::mutex> change(consent_change_mutex);
   log(LogLevel::DEBUG, "[Countly] _changeDeviceIdWithoutMerge, deviceId = [" + value + "]");
@@ -1666,6 +1676,7 @@ void Countly::_changeDeviceIdWithoutMerge(const std::string &value) {
     storeDeviceId();
     previous_event_id.clear();
     views_module->forgetViews();
+    crash_module->forgetBreadcrumbs();
   }
   if (undecided) {
     sendNativeCrashDumps(false, consent_module->visit());
