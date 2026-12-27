@@ -1,3 +1,9 @@
 [
-  {"scenario": "parity", "rule": "user-details", "reason": "The API takes text only, and each of its two calls sends a request of its own. The server turns the text of numbers into numbers."}
+  {"scenario": "parity", "rule": "user-details", "reason": "The API takes text only, and each of its two calls sends a request of its own. The server turns the text of numbers into numbers."},
+  {"scenario": "user-properties", "rule": "increments", "reason": "This SDK has no method for it."},
+  {"scenario": "user-properties", "rule": "multiplications", "reason": "This SDK has no method for it."},
+  {"scenario": "user-properties", "rule": "highest-and-lowest", "reason": "This SDK has no method for it."},
+  {"scenario": "user-properties", "rule": "first-value", "reason": "This SDK has no method for it."},
+  {"scenario": "user-properties", "rule": "lists", "reason": "This SDK has no method for it."},
+  {"scenario": "user-properties", "rule": "order-of-changes", "reason": "This SDK has no method for it."}
 ]
