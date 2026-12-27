@@ -132,6 +132,14 @@ public:
   void setRequestDropAgeHours(int hours);
 
   /**
+   * Sets how many seconds a request waits for the server, at least 1. It limits the time to connect as well as the whole
+   * request, and a large request gets more time. By default, the SDK waits 10 seconds for the connection and 30 seconds
+   * for the request, or on Windows 10 seconds for each step of it. A client set with setHTTPClient() applies its own
+   * time limits. Call it before start().
+   */
+  void setRequestTimeoutDuration(int seconds);
+
+  /**
    * Turns off the backoff mechanism: by default, when the server answers a request slowly, the SDK pauses sending
    * for a while so that the server can recover. The server's SDK behavior settings can turn it on again. Call it
    * before start().
@@ -189,6 +197,13 @@ public:
    * number is ignored and logged.
    */
   void multiplyCustomUserDetail(const std::string &key, double value);
+
+  /**
+   * Sends the device metrics without a session, for example after an update of the app, so that the user's profile and
+   * the metric reports get the new values. The given metrics, such as {{"_app_version", "2.0"}}, replace the ones set with
+   * setMetrics() for this call only. While consent is required, it needs the "metrics" consent. Call it after start().
+   */
+  void recordMetrics(const std::map<std::string, std::string> &metricOverride = {});
 
   /*
   setCountry is deprecated, please use void `setLocation(const std::string& countryCode, const std::string& city, const std::string& gpsCoordinates, const std::string& ipAddress)` function instead.
@@ -497,6 +512,10 @@ public:
 
   void setMaxKeyLength(unsigned int value);
   void setMaxValueSize(unsigned int value);
+  /**
+   * Sets the most characters of the user detail "picture", 4096 by default. A longer one is cut. Call it before start().
+   */
+  void setMaxValueSizePicture(unsigned int value);
   void setMaxSegmentationValues(unsigned int value);
   void setMaxBreadcrumbCount(unsigned int value);
   void setMaxStackTraceLinesPerThread(unsigned int value);

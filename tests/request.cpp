@@ -816,6 +816,43 @@ TEST_CASE("Built-in HTTP client") {
     CHECK(open_durations[0] >= request_timeout - std::chrono::seconds(1));
     CHECK(open_durations[0] <= request_timeout + std::chrono::seconds(5));
   }
+
+  SUBCASE("setRequestTimeoutDuration sets when a request without an answer is given up, for its instance only") {
+    LocalHTTPServer impatient_server(false);
+    LocalHTTPServer patient_server(false);
+    const std::string patient_database_path = "test-countly-http-patient.db";
+    remove(patient_database_path.c_str());
+    std::shared_ptr<cly::Countly> impatient = std::make_shared<cly::Countly>();
+    impatient->setDeviceID(COUNTLY_TEST_DEVICE_ID);
+    impatient->SetPath(database_path);
+    impatient->setRequestTimeoutDuration(2);
+    std::shared_ptr<cly::Countly> patient = std::make_shared<cly::Countly>();
+    patient->setDeviceID(COUNTLY_TEST_DEVICE_ID);
+    patient->SetPath(patient_database_path);
+    patient->start(COUNTLY_TEST_APP_KEY, "http://127.0.0.1", patient_server.port(), false);
+    impatient->start(COUNTLY_TEST_APP_KEY, "http://127.0.0.1", impatient_server.port(), false);
+
+    std::vector<std::chrono::milliseconds> open_durations;
+    const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+    while (open_durations.empty() && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      open_durations = impatient_server.closedConnectionDurations();
+    }
+    const bool patient_still_waits = patient_server.closedConnectionDurations().empty();
+
+    // The servers go first so that a client still waiting on them returns and the SDK can shut down
+    impatient_server.stop();
+    patient_server.stop();
+    impatient.reset();
+    patient.reset();
+    remove(database_path.c_str());
+    remove(patient_database_path.c_str());
+
+    REQUIRE(!open_durations.empty());
+    CHECK(open_durations[0] >= std::chrono::seconds(1));
+    CHECK(open_durations[0] <= std::chrono::seconds(5));
+    CHECK(patient_still_waits);
+  }
 }
 
 /**

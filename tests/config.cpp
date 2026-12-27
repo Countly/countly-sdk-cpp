@@ -48,6 +48,8 @@ TEST_CASE("Validate setting configuration values") {
     CHECK(config.eventQueueThreshold == 100);
     CHECK(config.requestQueueThreshold == 1000);
     CHECK(config.maxProcessingBatchSize == 100);
+    CHECK(config.requestTimeoutSeconds == 0);
+    CHECK(config.maxValueSizePicture == 4096);
     CHECK(config.breadcrumbsThreshold == 100);
     CHECK(config.forcePost == false);
     CHECK(config.port == 443);
@@ -217,6 +219,26 @@ TEST_CASE("Validate setting configuration values") {
     CHECK(config.metrics["_carrier"] == "Carrier");
     CHECK(config.metrics["_resolution"] == "800x600");
     CHECK(config.metrics["_device"] == "pc");
+  }
+
+  SUBCASE("the request timeout and the picture limit keep their value when a call gives an invalid one or comes after start") {
+    clearSDK();
+    Countly &ct = Countly::getInstance();
+    ct.setHTTPClient(customClient);
+    ct.setRequestTimeoutDuration(0);
+    ct.setMaxValueSizePicture(0);
+    CHECK(ct.getConfiguration().requestTimeoutSeconds == 0);
+    CHECK(ct.getConfiguration().maxValueSizePicture == 4096);
+    ct.setRequestTimeoutDuration(7);
+    ct.setRequestTimeoutDuration(-1);
+    ct.setMaxValueSizePicture(100);
+    ct.setMaxValueSizePicture(0);
+    ct.SetPath(TEST_DATABASE_NAME);
+    ct.start(COUNTLY_TEST_APP_KEY, "https://try.count.ly", 443, false);
+    ct.setRequestTimeoutDuration(8);
+    ct.setMaxValueSizePicture(200);
+    CHECK(ct.getConfiguration().requestTimeoutSeconds == 7);
+    CHECK(ct.getConfiguration().maxValueSizePicture == 100);
   }
 
   // The server URL is joined with the port and the request path, so trailing slashes are not kept

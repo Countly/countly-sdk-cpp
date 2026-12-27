@@ -226,6 +226,7 @@ if(COUNTLY_BUILD_TESTS)
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/event_recording.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/session_lifecycle.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/behavior_settings.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/record_metrics.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/remote_config.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/crash_reporting.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/location.cpp

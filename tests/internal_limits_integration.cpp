@@ -261,6 +261,17 @@ TEST_CASE("Internal Limits User Details") {
     CHECK(ud["picture"].get<std::string>().size() == 4096);
   }
 
+  SUBCASE("setMaxValueSizePicture sets the limit of the picture only") {
+    clearSDK();
+    Countly &countly = Countly::getInstance();
+    countly.setMaxValueSizePicture(30);
+    limitsInit(json::object(), countly);
+
+    countly.setUserDetails({{"name", std::string(100, 'n')}, {"picture", "https://example.com/" + std::string(5000, 'p')}});
+    json ud = getUserDetails(countly);
+    CHECK(ud == json({{"name", std::string(100, 'n')}, {"picture", "https://example.com/pppppppppp"}}));
+  }
+
   SUBCASE("custom user detail key and value are truncated; no count cap") {
     clearSDK();
     Countly &countly = Countly::getInstance();
