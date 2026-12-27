@@ -21,7 +21,7 @@ void validateSizes(std::shared_ptr<StorageModuleBase> storageModule, long long s
 /**
  * Validates request.
  */
-void validateDataEntry(std::shared_ptr<DataEntry> testedEntry, long long id, const std::string data) {
+void validateDataEntry(std::shared_ptr<DataEntry> testedEntry, long long id, const std::string &data) {
   CHECK(testedEntry->getId() == id);
   CHECK(testedEntry->getData() == data);
 }
@@ -308,7 +308,6 @@ void RQRemoveFrontWithoutRequestParam(std::shared_ptr<StorageModuleBase> storage
   storageModule->RQInsertAtEnd("request 3");
   validateSizes(storageModule, 3);
 
-  std::shared_ptr<DataEntry> request = storageModule->RQPeekFront();
   validateDataEntry(storageModule->RQPeekFront(), 1, "request 1");
 
   storageModule->RQRemoveFront();

@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Update the vendored SQLite amalgamation in vendor/sqlite3/.
+"""Update the vendored SQLite amalgamation in vendor/sqlite3/."""
 
-Usage: python3 scripts/update_sqlite.py <version> [--year YYYY]
-   e.g. python3 scripts/update_sqlite.py 3.54.0
-
-Downloads the official amalgamation zip from sqlite.org, prints its SHA3-256
-for verification against https://sqlite.org/download.html, and replaces
-vendor/sqlite3/sqlite3.{c,h}. Refuses to proceed unless the hash on the
-download page (fetched automatically) matches the downloaded file.
-
-Requires only the Python standard library.
-"""
+# Usage: python3 scripts/update_sqlite.py <version> [--year YYYY]
+#    e.g. python3 scripts/update_sqlite.py 3.54.0
+#
+# Downloads the official amalgamation zip from sqlite.org, prints its SHA3-256
+# for verification against https://sqlite.org/download.html, and replaces
+# vendor/sqlite3/sqlite3.{c,h}. Refuses to proceed unless the hash on the
+# download page (fetched automatically) matches the downloaded file.
+#
+# Requires only the Python standard library.
 
 import argparse
 import hashlib

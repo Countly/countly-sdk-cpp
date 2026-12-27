@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
-"""Generate a CycloneDX 1.6 superset SBOM for countly-sdk-cpp.
+"""Generate a CycloneDX 1.6 superset SBOM for countly-sdk-cpp."""
 
-The SDK is distributed as source and its dependency set varies with CMake
-options, so this emits a single "superset" SBOM: every component the SDK can
-pull in is listed, with `scope` and `countly:*` properties expressing which
-CMake option gates it. System libraries resolved on the consumer's machine
-(OpenSSL, libcurl) are listed without a version by design.
-
-Versions of vendored submodules are read live from git, the SDK version from
-constants.hpp, so the output can never drift from the checked-out tree.
-
-Usage: python3 scripts/generate_sbom.py [-o OUTPUT.json]
-Requires only the Python standard library and git.
-"""
+# The SDK is distributed as source and its dependency set varies with CMake
+# options, so this emits a single "superset" SBOM: every component the SDK can
+# pull in is listed, with `scope` and `countly:*` properties expressing which
+# CMake option gates it. System libraries resolved on the consumer's machine
+# (OpenSSL, libcurl) are listed without a version by design.
+#
+# Versions of vendored submodules are read live from git, the SDK version from
+# constants.hpp, so the output can never drift from the checked-out tree.
+#
+# Usage: python3 scripts/generate_sbom.py [-o OUTPUT.json]
+# Requires only the Python standard library and git.
 
 import argparse
 import datetime

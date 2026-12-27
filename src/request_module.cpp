@@ -441,7 +441,7 @@ RequestModule::~RequestModule() { impl.reset(); }
 
 static size_t countly_curl_write_callback(void *data, size_t byte_size, size_t n_bytes, std::string *body) {
   size_t data_size = byte_size * n_bytes;
-  body->append((const char *)data, data_size);
+  body->append(static_cast<const char *>(data), data_size);
   return data_size;
 }
 
@@ -635,15 +635,14 @@ void RequestModule::processQueue(std::shared_ptr<std::mutex> mutex, bool closing
     impl->is_queue_being_processed = true;
   }
 
-  // this counter is used to make sure that we don't get stuck in an infinite/long loop of request processing
-  int processedRequestsCounter = 0;
-
   // From here on the processing flag is set, so it MUST be cleared on every exit
   // path. If an exception propagates out (e.g. from sendHTTP or a storage op),
   // reset the flag before rethrowing, otherwise the queue would be permanently
   // blocked (every later call would early-return at the is_queue_being_processed
   // guard above) for the rest of the SDK's lifetime.
   try {
+    // this counter is used to make sure that we don't get stuck in an infinite/long loop of request processing
+    int processedRequestsCounter = 0;
     while (true) {
       std::shared_ptr<DataEntry> data;
       long long behind = 0;
@@ -922,12 +921,10 @@ HTTPResponse RequestModule::RequestModuleImpl::transmit(const std::string &path,
       response.status_code = static_cast<long>(dwStatusCode);
       {
         DWORD n_bytes_available;
-        bool error_reading_body = false;
         std::string body;
         do {
           n_bytes_available = 0;
           if (!WinHttpQueryDataAvailable(hRequest, &n_bytes_available)) {
-            error_reading_body = true;
             break;
           }
 
@@ -940,7 +937,6 @@ HTTPResponse RequestModule::RequestModuleImpl::transmit(const std::string &path,
           DWORD n_bytes_read = 0;
 
           if (!WinHttpReadData(hRequest, body_part, n_bytes_available, &n_bytes_read)) {
-            error_reading_body = true;
             delete[] body_part;
             break;
           }
