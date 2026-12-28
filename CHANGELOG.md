@@ -11,7 +11,7 @@
 - ! Minor breaking change ! Config values below their minimum, such as a queue size of 0, are now ignored with a warning instead of raised.
 - ! Minor breaking change ! `setLocation` now ignores invalid values, such as a lower case country code, with a warning.
 - ! Minor breaking change ! Objects in the segmentation of events are now removed with a warning, as the dashboard cannot show them.
-- ! Minor breaking change ! The SDK no longer needs or links OpenSSL. An app that got OpenSSL only through the SDK must now find and link it itself.
+- ! Minor breaking change ! The SDK no longer needs or links OpenSSL. An app that got OpenSSL only through the SDK must now find and link it itself. This includes an app that links a static libcurl built with OpenSSL.
 
 - Added user consent. With `setRequiresConsent(true)`, a feature works only after its consent is given with `setConsentEnabled`, `giveConsent`, `giveConsentAll` or `setConsent`.
 - Added `enableTempConsentMode()` to record in memory until the user gives or removes the consent for all features.
