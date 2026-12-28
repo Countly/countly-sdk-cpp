@@ -1,7 +1,7 @@
 # What the SDK costs the apps it ships in, measured on every pull request into master against its base branch. The
 # jobs take about an hour, so pull requests into staging do not run them. Every job runs on ubuntu-24.04.
 #
-# Size: the release shared library as the default build makes it (no SQLite, libcurl and OpenSSL from the system) with
+# Size: the release shared library as the default build makes it (no SQLite, libcurl from the system) with
 # every symbol stripped, and its code, read-only data, writable data, unwind tables, functions and classes. Exact counts:
 # growth past SIZE_ALLOWANCE percent fails the job unless the pull request carries the performance-approved label, read
 # when the job runs, so re-running it after adding the label is enough.
@@ -91,6 +91,7 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      # libssl-dev is for the base branch's SDK: versions up to 26.8.1 need OpenSSL
       - name: Install dependencies
         run: |
           sudo apt-get $APT_OPTS update
@@ -173,6 +174,7 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      # libssl-dev is for the base branch's SDK: versions up to 26.8.1 need OpenSSL
       - name: Install dependencies
         run: |
           sudo apt-get $APT_OPTS update
@@ -335,7 +337,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get $APT_OPTS update
-          sudo apt-get $APT_OPTS install -y --no-install-recommends libcurl4-openssl-dev libssl-dev
+          sudo apt-get $APT_OPTS install -y --no-install-recommends libcurl4-openssl-dev
 
       - name: Build the app without the SDK, with it, and with it and no connection
         run: |
@@ -378,7 +380,7 @@ jobs:
             --title "What the SDK costs an app on ubuntu-24.04 ($LAUNCH_ROUNDS launches)" > "$tmp/impact-tables.md"
           {
             sed -n '/^| /q;p' "$tmp/impact-tables.md"
-            printf 'A desktop app with %s screens, about the size of a real one, launched to its first screen. The app starts the SDK before its first screen with every feature that runs without showing anything: automatic sessions, crash reporting, remote config, location, the view of the first screen, the SDK behavior settings and the health check, its requests answered at once. The SDK is linked statically with SQLite, libcurl and OpenSSL come from the system, and the executables are stripped. Memory is the resident size a second after the first screen.\n\n' "$APP_SCREENS"
+            printf 'A desktop app with %s screens, about the size of a real one, launched to its first screen. The app starts the SDK before its first screen with every feature that runs without showing anything: automatic sessions, crash reporting, remote config, location, the view of the first screen, the SDK behavior settings and the health check, its requests answered at once. The SDK is linked statically with SQLite, libcurl comes from the system, and the executables are stripped. Memory is the resident size a second after the first screen.\n\n' "$APP_SCREENS"
             sed -n '/^| /,$p' "$tmp/impact-tables.md"
           } > "$tmp/impact.md"
           cat "$tmp/impact.md" >> "$GITHUB_STEP_SUMMARY"
@@ -428,6 +430,7 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      # libssl-dev is for the base branch's SDK: versions up to 26.8.1 need OpenSSL
       - name: Install dependencies
         run: |
           sudo apt-get $APT_OPTS update
@@ -537,7 +540,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get $APT_OPTS update
-          sudo apt-get $APT_OPTS install -y --no-install-recommends libcurl4-openssl-dev libssl-dev
+          sudo apt-get $APT_OPTS install -y --no-install-recommends libcurl4-openssl-dev
 
       - name: Allow reading the instruction counter
         run: sudo sysctl -w kernel.perf_event_paranoid=1

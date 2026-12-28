@@ -35,6 +35,7 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      # libssl-dev is for the base branch's SDK: versions up to 26.8.1 need OpenSSL
       - name: Install dependencies
         run: |
           sudo apt-get -qq update
