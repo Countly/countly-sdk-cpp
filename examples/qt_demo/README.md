@@ -20,7 +20,8 @@ Homebrew's Qt ships as ~40 keg-only sub-packages (`qtbase`, `qtwebengine`, ...).
 brew install cmake qt curl
 ```
 
-`brew install qt@6` or installing `qtbase`/`qtwebengine` individually is **not enough** — `find_package(Qt6 REQUIRED COMPONENTS Widgets WebEngineWidgets)` will fail because the per-keg prefixes don't contain each other's config files. If you already have the sub-packages installed, running `brew install qt` is quick; it only adds the symlink farm on top.
+`brew install qt@6` or installing `qtbase`/`qtwebengine` individually is **not enough** — `find_package(Qt6 REQUIRED COMPONENTS Widgets WebEngineWidgets)` will fail because the per-keg prefixes don't contain each other's config files.
+If you already have the sub-packages installed, running `brew install qt` is quick; it only adds the symlink farm on top.
 
 ### Installing the dependencies on Linux
 
@@ -142,7 +143,7 @@ The app has 10 tabs covering all SDK features:
 | **Location** | Set country code, city, GPS coordinates, or IP address. Disable location. |
 | **Device ID** | Change device ID with or without server merge. |
 | **Remote Config** | Fetch all remote config values or fetch specific keys. View the returned JSON. |
-| **Feedback Widgets** | Standalone HTTP flow (does not use the SDK). Fetches feedback widgets from the server and renders them in an embedded `QWebEngineView`, intercepting Countly widget communication URLs. Uses the Server URL / App Key / Device ID from the Init tab. See `Countly_Feedback_Widget_Implementation_Guide.html` for the underlying protocol. |
+| **Feedback Widgets** | Standalone HTTP flow (does not use the SDK). Fetches feedback widgets from the server and renders them in an embedded `QWebEngineView`, intercepting Countly widget communication URLs. Uses the Server URL / App Key / Device ID from the Init tab. |
 
 ## Log Panel
 
@@ -166,5 +167,6 @@ A live log panel at the bottom of the window shows all SDK log output in real ti
 
 - `dev_config.hpp` is in `.gitignore` — never commit credentials.
 - The SDK is linked as a dynamic library. Rebuild the SDK first whenever you update it, then rebuild the demo.
-- The Feedback Widgets tab intentionally bypasses the C++ SDK — it talks to `/o/sdk?method=feedback` and `/feedback/<type>` directly via libcurl. This mirrors the manual protocol documented in `Countly_Feedback_Widget_Implementation_Guide.html` and is useful for validating the server-side widget setup independently of the SDK.
+- The Feedback Widgets tab intentionally bypasses the C++ SDK — it talks to `/o/sdk?method=feedback` and `/feedback/<type>` directly via libcurl.
+  This mirrors the manual protocol documented in `Countly_Feedback_Widget_Implementation_Guide.html` and is useful for validating the server-side widget setup independently of the SDK.
 - On exit the app calls `Countly::getInstance().stop()` before the main window is destroyed so background SDK threads don't call back into a dead GUI.

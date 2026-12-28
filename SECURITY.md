@@ -23,4 +23,3 @@ CMake option includes it.
 - System-resolved libraries (OpenSSL, curl, system SQLite) carry **no version**
   by design: their versions are determined by your build environment, so their
   vulnerability exposure belongs to your build's own SBOM.
-

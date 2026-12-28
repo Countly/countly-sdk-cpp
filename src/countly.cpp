@@ -3017,7 +3017,7 @@ int Countly::checkPersistentEQSize() {
     char **table;
     return_value = sqlite3_get_table(database, "SELECT COUNT(*) FROM events;", &table, &row_count, &column_count, &error_message);
     if (return_value == SQLITE_OK) {
-      result = atoi(table[1]);
+      result = static_cast<int>(std::strtol(table[1], nullptr, 10));
       log(LogLevel::DEBUG, "[Countly] checkPersistentEQSize, Fetched event count from database: [" + std::to_string(result) + "]");
     } else {
       log(LogLevel::ERROR, "[Countly] checkPersistentEQSize, SQLite error: " + std::string(error_message));
@@ -3168,7 +3168,7 @@ void Countly::log(LogLevel level, const std::string &message) { logger->log(cly:
 
 static size_t countly_curl_write_callback(void *data, size_t byte_size, size_t n_bytes, std::string *body) {
   size_t data_size = byte_size * n_bytes;
-  body->append((const char *)data, data_size);
+  body->append(static_cast<const char *>(data), data_size);
   return data_size;
 }
 
