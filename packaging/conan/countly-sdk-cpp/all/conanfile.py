@@ -40,7 +40,6 @@ class CountlySdkCppConan(ConanFile):
 
     def requirements(self):
         self.requires("nlohmann_json/3.12.0", transitive_headers=True)
-        self.requires("openssl/[>=1.1 <4]")
         if self.settings.os != "Windows":
             self.requires("libcurl/[>=7.78 <9]")
         if self.options.with_sqlite:

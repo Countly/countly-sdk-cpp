@@ -20,6 +20,6 @@ CMake option includes it.
   `countly:cmake-option` property (e.g. SQLite via `COUNTLY_USE_SQLITE`).
 - `excluded` components (e.g. doctest) are used only for testing and are never
   part of the shipped library.
-- System-resolved libraries (OpenSSL, curl, system SQLite) carry **no version**
+- System-resolved libraries (curl, system SQLite) carry **no version**
   by design: their versions are determined by your build environment, so their
   vulnerability exposure belongs to your build's own SBOM.

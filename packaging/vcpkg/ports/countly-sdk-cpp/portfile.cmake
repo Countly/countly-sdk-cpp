@@ -20,8 +20,6 @@ vcpkg_cmake_configure(
         -DCOUNTLY_USE_SYSTEM_JSON=ON
         -DCOUNTLY_BUILD_TESTS=OFF
         -DCOUNTLY_BUILD_SAMPLE=OFF
-        # keeps the SDK's macOS Homebrew lookup from replacing vcpkg's OpenSSL
-        "-DOPENSSL_ROOT_DIR=${CURRENT_INSTALLED_DIR}"
 )
 
 vcpkg_cmake_install()
