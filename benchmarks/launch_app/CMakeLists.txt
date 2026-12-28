@@ -1,6 +1,6 @@
 # The App impact benchmark's app, built three times from the SDK checkout in COUNTLY_SDK_PATH (this repository by
 # default): without the SDK, with it, and with it and no connection (FULL_QUEUE). The SDK is linked statically as an
-# app gets it from its package manager: SQLite for its queue, the system's libcurl and OpenSSL. APP_SCREENS sets how
+# app gets it from its package manager: SQLite for its queue, the system's libcurl. APP_SCREENS sets how
 # many screens the app has, which sets its size; they are compiled once and linked into all three builds.
 cmake_minimum_required(VERSION 3.13...3.31)
 project(countly_launch_app LANGUAGES C CXX)

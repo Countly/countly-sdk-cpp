@@ -6,7 +6,7 @@ submitted by copying them over:
 - `vcpkg/ports/countly-sdk-cpp` goes to `ports/countly-sdk-cpp` in [microsoft/vcpkg](https://github.com/microsoft/vcpkg).
 - `conan/countly-sdk-cpp` goes to `recipes/countly-sdk-cpp` in [conan-io/conan-center-index](https://github.com/conan-io/conan-center-index).
 
-Both build against the package manager's own nlohmann/json, OpenSSL, libcurl, (with the `sqlite` feature or the
+Both build against the package manager's own nlohmann/json, libcurl, (with the `sqlite` feature or the
 `with_sqlite` option) SQLite and (with the `compression` feature or the `with_zlib` option) zlib, and install the CMake
 package used as:
 

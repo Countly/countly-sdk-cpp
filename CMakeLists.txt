@@ -103,20 +103,6 @@ endif()
 if (COUNTLY_USE_CUSTOM_SHA256)
   message("Compiling definitions for custom sha256")
   target_compile_definitions(countly PRIVATE COUNTLY_USE_CUSTOM_SHA256)
-else()
-if (APPLE AND NOT OPENSSL_ROOT_DIR)
-  message("Setting openssl root for Mac")
-  execute_process(COMMAND brew --prefix openssl OUTPUT_VARIABLE OPENSSL_ROOT_DIR OUTPUT_STRIP_TRAILING_WHITESPACE)
-  if(NOT OPENSSL_ROOT_DIR)
-    set(OPENSSL_ROOT_DIR "/usr/local/opt/openssl")
-  endif()
-endif()
-find_package(OpenSSL REQUIRED)
-if(TARGET OpenSSL::SSL)
-  target_link_libraries(countly OpenSSL::SSL OpenSSL::Crypto)
-else()
-  target_link_libraries(countly OpenSSL::Crypto)
-endif()
 endif()
 
 if(COUNTLY_USE_CUSTOM_HTTP)
@@ -233,12 +219,13 @@ if(COUNTLY_BUILD_TESTS)
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/server_url_app_key.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/request_scenarios.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/native_crash.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/tests/request_compression.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/request_compression.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/sha256.cpp)
 
     target_compile_options(countly-tests PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-g>)
     # the request scenarios read and write their records under api/requests/
     target_compile_definitions(countly-tests PRIVATE COUNTLY_BUILD_TESTS COUNTLY_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-    # the native crash tests use the SDK's internal dump helpers
+    # the native crash and SHA-256 tests use the SDK's internal helpers
     target_include_directories(countly-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   if(COUNTLY_USE_BREAKPAD)
     add_executable(countly-native-crash-helper ${CMAKE_CURRENT_SOURCE_DIR}/tests/native_crash_helper.cpp)
@@ -314,9 +301,6 @@ endif()
 set(COUNTLY_CONFIG_DEPENDENCIES "find_dependency(Threads)")
 if(COUNTLY_USE_SYSTEM_JSON)
   string(APPEND COUNTLY_CONFIG_DEPENDENCIES "\nfind_dependency(nlohmann_json 3.11)")
-endif()
-if(NOT COUNTLY_USE_CUSTOM_SHA256)
-  string(APPEND COUNTLY_CONFIG_DEPENDENCIES "\nfind_dependency(OpenSSL)")
 endif()
 if(NOT COUNTLY_USE_CUSTOM_HTTP AND NOT WIN32)
   string(APPEND COUNTLY_CONFIG_DEPENDENCIES "\nfind_dependency(CURL)")

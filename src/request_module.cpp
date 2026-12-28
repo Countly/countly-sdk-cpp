@@ -9,15 +9,15 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
-#include <iomanip>
 #include <limits>
 #include <list>
 #include <mutex>
 #include <numeric>
+#include <sstream>
 #include <utility>
 
 #ifndef COUNTLY_USE_CUSTOM_SHA256
-#include "openssl/sha.h"
+#include "sha256.hpp"
 #endif
 
 #ifndef COUNTLY_USE_CUSTOM_HTTP
@@ -244,19 +244,7 @@ public:
 
     return _configuration->sha256_function(salted_data);
 #else
-    unsigned char checksum[SHA256_DIGEST_LENGTH];
-    SHA256_CTX sha256;
-
-    SHA256_Init(&sha256);
-    SHA256_Update(&sha256, salted_data.c_str(), salted_data.size());
-    SHA256_Final(checksum, &sha256);
-
-    std::ostringstream checksum_stream;
-    for (size_t index = 0; index < SHA256_DIGEST_LENGTH; index++) {
-      checksum_stream << std::setfill('0') << std::setw(2) << std::hex << static_cast<int>(checksum[index]);
-    }
-
-    return checksum_stream.str();
+    return sha256::hexDigest(salted_data);
 #endif
   }
 };

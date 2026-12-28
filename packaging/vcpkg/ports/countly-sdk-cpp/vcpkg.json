@@ -11,7 +11,6 @@
       "platform": "!windows"
     },
     "nlohmann-json",
-    "openssl",
     {
       "name": "vcpkg-cmake",
       "host": true
