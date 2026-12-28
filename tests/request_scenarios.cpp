@@ -26,7 +26,7 @@ const char *const MASK = "<masked>";
 const std::set<std::string> MASKED_PARAMS = {"timestamp", "hour", "dow", "tz", "sdk_version", "av", "rr", "checksum", "checksum256", "session_duration"};
 const std::set<std::string> JSON_PARAMS = {"events", "metrics", "user_details", "crash", "consent", "hc"};
 const std::set<std::string> MASKED_EVENT_FIELDS = {"timestamp", "hour", "dow", "id", "pvid", "cvid", "peid"};
-const std::set<std::string> MASKED_CRASH_FIELDS = {"_error", "_run", "_os", "_os_version", "_resolution", "_density", "_locale", "_device", "_device_type", "_manufacturer", "_cpu", "_opengl", "_ram_current", "_ram_total", "_disk_current", "_disk_total", "_bat", "_orientation", "_root", "_online", "_muted", "_background"};
+const std::set<std::string> MASKED_CRASH_FIELDS = {"_error", "_run", "_os", "_os_version", "_resolution", "_density", "_locale", "_device", "_device_type", "_manufacturer", "_cpu", "_opengl", "_ram_current", "_ram_total", "_disk_current", "_disk_total", "_bat", "_orientation", "_root", "_online", "_muted", "_background", "_cvid"};
 // a view's "_idv" is the ID the SDK generates for it
 const std::set<std::string> MASKED_VIEW_SEGMENTS = {"_idv"};
 const int MAX_INT = 2147483647;
@@ -203,8 +203,9 @@ std::string firstDifference(const std::string &record, const std::string &curren
  * @param name: scenario name, the record file name without .json
  * @param requiresConsent: whether the scenario starts the SDK with consent required
  * @param scenario: the calls, given the SDK
+ * @param configure: calls before the start of the SDK, nothing by default
  */
-void checkRequests(const std::string &name, bool requiresConsent, const std::function<void(Countly &)> &scenario) {
+void checkRequests(const std::string &name, bool requiresConsent, const std::function<void(Countly &)> &scenario, const std::function<void(Countly &)> &configure = nullptr) {
   test_utils::clearSDK();
   {
     std::lock_guard<std::mutex> lock(sent_mutex);
@@ -219,6 +220,9 @@ void checkRequests(const std::string &name, bool requiresConsent, const std::fun
   countly.setMetrics("parity-os", "1.0", "parity-device", "1x1", "parity-carrier", "1.0");
   // the settings are fetched on a thread of their own, whose requests would come between the queued ones at random
   countly.disableSDKBehaviorSettingsUpdates();
+  if (configure) {
+    configure(countly);
+  }
   countly.start("parity-app-key", "https://parity.example", 443, false);
   // the update loop sends the health check when it starts
   for (int waited = 0; waited < 5000 && sentCount("hc") == 0; waited += 10) {
@@ -321,4 +325,104 @@ TEST_CASE("request scenario: device-id") {
     countly.RecordEvent("after_new_id", 1);
     countly.endSession();
   });
+}
+
+TEST_CASE("request scenario: user-change") {
+  checkRequests("user-change", false, [](Countly &countly) {
+    countly.beginSession();
+    countly.views().openView("Home");
+    settle(countly);
+    countly.crash().addBreadcrumb("step of the old user");
+    countly.setCustomUserDetails({{"color", "red"}});
+    countly.setDeviceID("parity-device-002", false);
+    countly.RecordEvent("of_new_user", 1);
+    countly.setCustomUserDetails({{"size", "1"}});
+    countly.crash().recordException("of the new user", "of the new user\n  at the scenario", false, {{"_os", "parity-os"}, {"_app_version", "1.0"}});
+    countly.endSession();
+  });
+}
+
+// this SDK sends the user properties of each call at once and has no methods to increment, multiply or collect values
+TEST_CASE("request scenario: user-properties") {
+  checkRequests("user-properties", false, [](Countly &countly) {
+    countly.setCustomUserDetails({{"plan", "free"}});
+    countly.setCustomUserDetails({{"plan", "pro"}});
+    countly.setCustomUserDetails({{"city", ""}});
+    countly.setCustomUserDetails({});
+    countly.setUserDetails({});
+  });
+}
+
+TEST_CASE("request scenario: second-session") {
+  checkRequests("second-session", false, [](Countly &countly) {
+    countly.beginSession();
+    countly.views().openView("First");
+    countly.endSession();
+    countly.beginSession();
+    countly.views().openView("Second");
+    countly.views().openView("Third");
+    countly.endSession();
+  });
+}
+
+TEST_CASE("request scenario: two-crashes") {
+  checkRequests("two-crashes", false, [](Countly &countly) {
+    const std::map<std::string, std::string> metrics = {{"_os", "parity-os"}, {"_app_version", "1.0"}};
+    countly.crash().addBreadcrumb("step one");
+    countly.crash().recordException("first crash", "first crash\n  at the scenario", false, metrics, {{"tier", "gold"}});
+    countly.crash().addBreadcrumb("step two");
+    countly.crash().recordException("second crash", "second crash\n  at the scenario", false, metrics);
+  });
+}
+
+TEST_CASE("request scenario: consent-removed") {
+  checkRequests("consent-removed", true, [](Countly &countly) {
+    const std::vector<std::string> features = {"users", "events", "views", "crashes"};
+    countly.crash().addBreadcrumb("before the consent");
+    countly.setCustomUserDetails({{"early", "1"}});
+    countly.views().openView("Early");
+    settle(countly);
+    countly.giveConsent({"sessions"});
+    countly.giveConsent(features);
+    countly.beginSession();
+    countly.views().openView("Home");
+    countly.crash().addBreadcrumb("with the consent");
+    settle(countly);
+    countly.removeConsent({"users"});
+    countly.removeConsent(features);
+    countly.views().openView("After");
+    countly.setCustomUserDetails({{"late", "1"}});
+    settle(countly);
+    countly.giveConsent(features);
+    countly.RecordEvent("after_all", 1);
+    countly.crash().recordException("after all", "after all\n  at the scenario", false, {{"_os", "parity-os"}, {"_app_version", "1.0"}});
+    countly.removeConsent({"sessions"});
+    countly.giveConsent({"sessions"});
+    countly.beginSession();
+    countly.endSession();
+  });
+}
+
+TEST_CASE("request scenario: limits") {
+  const auto shortLimits = [](Countly &countly) {
+    countly.setMaxKeyLength(10);
+    countly.setMaxValueSize(20);
+    countly.setMaxSegmentationValues(5);
+  };
+  checkRequests(
+      "limits", false,
+      [](Countly &countly) {
+        countly.RecordEvent("special", {{"quotes", "a'\"b\\c"}, {"signs", "a&b=c+d%20e"}, {"lines", "a\nb"}, {"time", "2026-01-02T03:04Z"}, {"emoji", "\xF0\x9F\x98\x80"}}, 1);
+        countly.RecordEvent("a_long_key_of_an_event", {{"a_long_name_of_a_value", "a text of 20 letters and more"}}, 1);
+        countly.RecordEvent("many", {{"s1", "1"}, {"s2", "2"}, {"s3", "3"}, {"s4", "4"}, {"s5", "5"}, {"s6", "6"}, {"s7", "7"}}, 1);
+        Event partly("partly");
+        partly.addSegmentation("good", "yes");
+        partly.addSegmentation("nothing", nullptr);
+        partly.addSegmentation("broken", std::numeric_limits<double>::quiet_NaN());
+        countly.addEvent(partly);
+        countly.RecordEvent("negative", {}, -2, -1.5, -3.0);
+        countly.RecordEvent("zero", 0);
+        countly.RecordEvent("", 1);
+      },
+      shortLimits);
 }
