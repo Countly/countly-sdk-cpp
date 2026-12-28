@@ -1,9 +1,9 @@
 #ifndef COUNTLY_SHA256_HPP_
 #define COUNTLY_SHA256_HPP_
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <string>
 
 namespace cly {
@@ -85,7 +85,7 @@ static inline std::string hexDigest(const std::string &message) {
   // The rest of the message, the byte 0x80, zeros, and the message length in bits as the last 8 bytes of a block. A
   // rest that leaves no room for the length takes a second block.
   unsigned char tail[2 * BLOCK_BYTES] = {};
-  std::memcpy(tail, bytes + whole_blocks, rest);
+  std::copy(bytes + whole_blocks, bytes + message.size(), tail);
   tail[rest] = 0x80;
   const std::size_t tail_bytes = rest < BLOCK_BYTES - 8 ? BLOCK_BYTES : 2 * BLOCK_BYTES;
   // 64 bits also where size_t has 32: a message of 512 MB has more bits than 32 can count
