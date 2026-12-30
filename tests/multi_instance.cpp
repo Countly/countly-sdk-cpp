@@ -196,7 +196,7 @@ TEST_CASE("curl global state is initialised once and survives instance destructi
   CHECK(cly::RequestModule::globalNetworkingInitCount() == 1);
 }
 
-TEST_CASE("a second remote config fetch is dropped rather than blocking the caller") {
+TEST_CASE("a second remote config fetch waits for the first one instead of blocking the caller") {
   clearSDK();
   static std::atomic<int> fetches_started(0);
   static std::atomic<bool> release_fetch(false);
@@ -239,7 +239,7 @@ TEST_CASE("a second remote config fetch is dropped rather than blocking the call
   const long long elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - before).count();
 
   CHECK(elapsed_ms < 200);            // did not block on the parked fetch
-  CHECK(fetches_started.load() == 1); // and did not start a second one
+  CHECK(fetches_started.load() == 1); // and did not start a second one beside it
 
   release_fetch.store(true);
   sdk.reset();

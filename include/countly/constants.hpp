@@ -41,7 +41,8 @@ struct HTTPResponse {
   nlohmann::json data;
   /**
    * HTTP status code of the answer, 0 when no answer arrived or the HTTP client did not set it.
-   * The health check reports the code and the body of the last answer that refused a request.
+   * The health check reports the code and the body of the last answer that refused a request. A remote config download
+   * that fails without a code, a body and data counts as a network issue.
    */
   long status_code = 0;
   /**

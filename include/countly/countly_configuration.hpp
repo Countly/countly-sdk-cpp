@@ -217,6 +217,11 @@ struct CountlyConfiguration {
    */
   bool requestCompressionEnabled = false;
 
+  /**
+   * Whether the remote config values stay readable, marked, after they stopped being the current user's.
+   */
+  bool remoteConfigValueCaching = false;
+
   std::string sdkBehaviorSettings;
 
   CountlyConfiguration(const std::string appKey, std::string serverUrl) {

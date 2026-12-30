@@ -32,7 +32,7 @@
 #include <countly/configuration_module.hpp>
 #include <countly/configuration_provider.hpp>
 #include <countly/crash_module.hpp>
-#include <countly/remote_config_store.hpp>
+#include <countly/remote_config_module.hpp>
 #include <countly/request_builder.hpp>
 #include <countly/request_module.hpp>
 
@@ -535,7 +535,19 @@ public:
 
   bool endSession();
 
+  /**
+   * Makes the SDK download all remote config values by itself: at the end of start(), when the "remote-config" consent is
+   * given, and after a device ID, server URL or app key change. Call it before start(). A callback registered with
+   * remoteConfig().registerDownloadCallback() tells when the values are there.
+   */
   void enableRemoteConfig();
+
+  /**
+   * Keeps the remote config values of the previous user readable after a device ID change, until the next download of all
+   * values replaces them. RCData::isCurrentUsersData is false for them. Without it, they are deleted. Call it before
+   * start().
+   */
+  void enableRemoteConfigValueCaching();
 
   /**
    * Makes every remote config download also enroll the user in the A/B tests of the keys it returns. Off by default:
@@ -543,12 +555,25 @@ public:
    */
   void enrollABOnRCDownload();
 
+  /**
+   * Downloads all remote config values, like remoteConfig().downloadAllKeys() without a callback.
+   */
   void updateRemoteConfig();
 
+  /**
+   * Returns the stored remote config value of the key, like remoteConfig().getValue(). Null when there is none.
+   */
   nlohmann::json getRemoteConfigValue(const std::string &key);
 
+  /**
+   * Downloads the remote config values of some keys, like remoteConfig().downloadSpecificKeys() without a callback.
+   */
   void updateRemoteConfigFor(std::string *keys, size_t key_count);
 
+  /**
+   * Downloads all remote config values except those of some keys, like remoteConfig().downloadOmittingKeys() without a
+   * callback.
+   */
   void updateRemoteConfigExcept(std::string *keys, size_t key_count);
 
   static std::chrono::system_clock::time_point getTimestamp();
@@ -581,6 +606,11 @@ public:
 
   inline cly::ViewsModule &views() const { return *views_module.get(); }
   inline cly::CrashModule &crash() const { return *crash_module.get(); }
+
+  /**
+   * Remote config and A/B testing: downloads with callbacks, the stored values and the A/B tests of the user.
+   */
+  inline cly::RemoteConfigModule &remoteConfig() const { return *remote_config_module.get(); }
 
   void RecordEvent(const std::string &key, int count) override { addEvent(cly::Event(key, count)); }
 
@@ -842,41 +872,10 @@ private:
   void releaseDatabasePathClaim();
 
   /**
-   * Starts a remote-config fetch on a detached thread. Never blocks: neither the
-   * caller (a UI thread must not stall on an HTTP timeout) nor destruction. At
-   * most one fetch is in flight per instance; a call made while one is running is
-   * logged and dropped.
-   *
-   * The thread body captures no reference to this object -- only shared_ptrs to
-   * the modules and the value store it needs -- so it stays valid however long it
-   * outlives the instance.
-   *
-   * @param data: request parameters, copied into the thread
-   * @param merge: true merges the response into the stored values, false replaces
-   *               them wholesale
-   * @param caller: public method name, used in log messages
-   * @param queueIfRunning: true makes a call during a running fetch follow it, instead of being dropped
-   * @return true if a fetch was started or queued
-   */
-  bool startRemoteConfigFetch(const std::map<std::string, std::string> &data, bool merge, const char *caller, bool queueIfRunning = false);
-
-  /**
-   * The parameters of a remote config download: the rc method, the device metrics with the "metrics" consent, and
-   * the A/B test enrollment when the app asked for it.
-   */
-  std::map<std::string, std::string> remoteConfigRequest();
-
-  /**
    * Downloads every remote config value when the app enabled automatic downloads and the "remote-config" consent is
    * given. A download already running is followed by this one.
    */
   void downloadRemoteConfigAutomatically();
-
-  /**
-   * Deletes the stored remote config values, which belonged to the previous user, and makes a download that is
-   * still running for that user discard its answer.
-   */
-  void clearRemoteConfigForNewUser();
 
   void _deleteThread();
 
@@ -894,8 +893,9 @@ private:
   void _changeDeviceIdWithoutMerge(const std::string &value);
 
   /**
-   * Runs after a merge request was delivered: what needs the merged user on the server, such as the SDK behavior
-   * settings fetch, may go out now.
+   * Fetches the SDK behavior settings and remote config for the new device ID. Runs after a merge request was delivered,
+   * on the thread that sent it, because either fetch would make the server create the new user first. Also runs when no
+   * merge request is left to wait for: tracking is off, or flushQueues() deleted it. The caller holds no mutex.
    */
   void onMergeDelivered();
 
@@ -1201,16 +1201,9 @@ private:
 
   std::unique_ptr<std::thread> thread;
 
-  // Remote config values, and the in-flight flag for the fetch that writes them.
-  //
-  // Held behind a shared_ptr because the fetch thread is detached: destruction
-  // must not wait for an HTTP round trip, so the thread can outlive this object
-  // and therefore must not touch it. Everything the fetch needs is reached
-  // through shared_ptrs it holds itself, this store included.
-  std::shared_ptr<cly::RemoteConfigStore> remote_config_store = std::make_shared<cly::RemoteConfigStore>();
-
   std::unique_ptr<cly::CrashModule> crash_module;
   std::unique_ptr<cly::ViewsModule> views_module;
+  std::unique_ptr<cly::RemoteConfigModule> remote_config_module;
 
   // Health check counters; created with the instance, so warnings logged before start() are counted too.
   std::shared_ptr<cly::HealthCheckModule> health_check = std::make_shared<cly::HealthCheckModule>();
@@ -1253,8 +1246,6 @@ private:
   std::string claimed_database_path;
   // Chosen in start(): true when this instance keeps its queues in the SQLite database
   bool use_sqlite_storage = false;
-
-  bool remote_config_enabled = false;
 };
 } // namespace cly
 #endif

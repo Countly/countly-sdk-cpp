@@ -297,6 +297,34 @@ bool isMerge(const std::string &request) { return request.find("old_device_id=")
  */
 bool isDelivered(const HTTPResponse &response) { return response.success && response.data.is_object() && response.data.contains("result"); }
 
+/**
+ * The internal tag of a stored request that names its endpoint. It is never sent.
+ */
+const char *const ENDPOINT_TAG = "new_end_point";
+const char *const DEFAULT_ENDPOINT = "/i";
+
+/**
+ * Takes the endpoint tag out of a stored request.
+ *
+ * @param request: the stored request, which loses the tag
+ * @return the endpoint the request goes to: the one in the tag, or the default one without a tag
+ */
+std::string takeEndpoint(std::string &request) {
+  const std::string tag = std::string("&") + ENDPOINT_TAG + "=";
+  const std::string::size_type start = request.find(tag);
+  if (start == std::string::npos) {
+    return DEFAULT_ENDPOINT;
+  }
+  const std::string::size_type end = std::min(request.find('&', start + tag.size()), request.size());
+  std::string endpoint = request.substr(start + tag.size(), end - start - tag.size());
+  request.erase(start, end - start);
+  // the tag is stored URL-encoded like every other value
+  for (std::string::size_type slash = endpoint.find("%2F"); slash != std::string::npos; slash = endpoint.find("%2F")) {
+    endpoint.replace(slash, 3, "/");
+  }
+  return endpoint;
+}
+
 const size_t COMPRESSION_MIN_BYTES = 1024;
 const size_t COMPRESSION_MAX_BYTES = 1048576;
 const char *const COMPRESSION_MARKER = "?content_encoding=gzip";
@@ -480,6 +508,14 @@ void RequestModule::limitSendTime() {
 
 void RequestModule::addRequestToQueue(const std::map<std::string, std::string> &data) { addRequestToQueue(data, std::chrono::system_clock::now()); }
 
+void RequestModule::addRequestToQueue(const std::map<std::string, std::string> &data, const std::string &endpoint) {
+  std::map<std::string, std::string> request = data;
+  if (endpoint != DEFAULT_ENDPOINT) {
+    request[ENDPOINT_TAG] = endpoint;
+  }
+  addRequestToQueue(request);
+}
+
 void RequestModule::addRequestToQueue(const std::map<std::string, std::string> &data, std::chrono::system_clock::time_point when) {
   std::shared_ptr<ConfigurationProvider> config = _configProvider.lock();
   if (!config) {
@@ -659,7 +695,10 @@ void RequestModule::processQueue(std::shared_ptr<std::mutex> mutex, bool closing
 
       bool mergeDelivered = false;
       const std::chrono::steady_clock::time_point sent = std::chrono::steady_clock::now();
-      HTTPResponse response = impl->send("/i", data->getData() + "&rr=" + std::to_string(behind), true);
+      std::string request = data->getData();
+      const std::string endpoint = takeEndpoint(request);
+      request += "&rr=" + std::to_string(behind);
+      HTTPResponse response = impl->send(endpoint, std::move(request), true);
       const std::chrono::steady_clock::duration responseTime = std::chrono::steady_clock::now() - sent;
 
       {

@@ -228,95 +228,6 @@ std::atomic<int> live_instance_count(0);
 std::mutex networking_lifecycle_mutex;
 
 /**
- * Number of remote-config fetches running on detached threads across the whole
- * process. shutdownNetworking() refuses while this is non-zero: such a thread can
- * outlive the instance that started it, and releasing libcurl underneath one
- * would crash it.
- */
-std::atomic<int> inflight_remote_config_fetches(0);
-
-/**
- * Everything a remote-config fetch needs, each piece owned by the fetch itself.
- *
- * The fetch runs detached, so it may still be in an HTTP call after the Countly
- * instance that started it is destroyed. Holding shared_ptrs -- and no pointer to
- * the instance -- is what makes that safe: nothing the body touches can be freed
- * while the body runs.
- *
- * Note which module is absent. ConfigurationModule keeps a raw CountlyDelegates
- * pointer and calls through it from its SBS timer, so a reference held here would
- * postpone its destruction past ~Countly and leave that timer running against a
- * destroyed instance. Its one contribution, the networking-enabled check, is made
- * before the thread starts instead.
- */
-struct RemoteConfigFetch {
-  std::shared_ptr<RequestModule> requestModule;
-  std::shared_ptr<RequestBuilder> requestBuilder;
-  std::shared_ptr<LoggerModule> logger;
-  std::shared_ptr<RemoteConfigStore> store;
-  std::map<std::string, std::string> data;
-  // true merges the response into the stored values, false replaces them.
-  bool merge = false;
-  // The app key of the request.
-  std::string app_key;
-};
-
-/**
- * Body of a detached remote-config fetch. A free function rather than a Countly
- * member precisely so it cannot reach the instance.
- */
-void runRemoteConfigFetch(std::shared_ptr<RemoteConfigFetch> fetch) {
-  // Lower the process counter however this exits.
-  struct Guard {
-    ~Guard() { inflight_remote_config_fetches.fetch_sub(1); }
-  } guard;
-
-  try {
-    while (true) {
-      unsigned long long generation = 0;
-      {
-        std::lock_guard<std::mutex> lk(fetch->store->mutex);
-        generation = fetch->store->user_generation;
-      }
-
-      const HTTPResponse response = fetch->requestModule->sendImmediate("/o/sdk", fetch->requestBuilder->buildRequest(fetch->data));
-
-      std::lock_guard<std::mutex> lk(fetch->store->mutex);
-      if (fetch->store->app_key != fetch->app_key) {
-        // after an app key change the values, the flag and the pending download belong to the fetches for the new key
-        return;
-      }
-      if (!response.success || !response.data.is_object()) {
-        fetch->logger->log(LogLevel::DEBUG, "[Countly] runRemoteConfigFetch, the remote config download failed, the stored values stay.");
-      } else if (fetch->store->user_generation != generation) {
-        fetch->logger->log(LogLevel::DEBUG, "[Countly] runRemoteConfigFetch, the device ID changed during the download, so its values are discarded.");
-      } else if (fetch->merge) {
-        for (auto it = response.data.begin(); it != response.data.end(); ++it) {
-          fetch->store->values[it.key()] = it.value();
-        }
-      } else {
-        fetch->store->values = response.data;
-      }
-
-      if (!fetch->store->has_pending) {
-        fetch->store->fetch_running.store(false);
-        return;
-      }
-      fetch->data = fetch->store->pending_data;
-      fetch->merge = fetch->store->pending_merge;
-      fetch->store->has_pending = false;
-    }
-  } catch (const std::exception &e) {
-    std::lock_guard<std::mutex> lk(fetch->store->mutex);
-    if (fetch->store->app_key == fetch->app_key) {
-      fetch->store->has_pending = false;
-      fetch->store->fetch_running.store(false);
-    }
-    fetch->logger->log(LogLevel::DEBUG, std::string("[Countly] runRemoteConfigFetch, the remote config download failed: ") + e.what());
-  }
-}
-
-/**
  * Whether an SDK behavior settings blacklist or whitelist lets 'key' through. An empty list lets every key through.
  */
 bool isAllowedByFilter(const FilterList<std::set<std::string>> &filter, const std::string &key) {
@@ -345,6 +256,7 @@ Countly::Countly() {
   views_module.reset(new cly::ViewsModule(this, logger));
   views_module->setConsentModule(consent_module);
   crash_module->setConsentModule(consent_module);
+  remote_config_module.reset(new cly::RemoteConfigModule(this, configuration, logger, consent_module, mutex));
 }
 
 Countly::~Countly() {
@@ -357,6 +269,8 @@ Countly::~Countly() {
   // holds its own references to everything it touches, so it stays valid on its
   // own. The SBS timer is joined by configurationModule.reset() below.
   stop();
+  // a callback of the app can still use this instance, so the modules stay until it returns
+  remote_config_module->waitForCallback();
   releaseDatabasePathClaim();
   crash_module.reset();
   views_module.reset();
@@ -600,7 +514,7 @@ void Countly::shutdownNetworking() {
     // A remote-config fetch is detached and may outlive the instance that started
     // it, so an instance count of zero is not on its own proof that nobody is
     // inside libcurl.
-    fetches = inflight_remote_config_fetches.load();
+    fetches = RemoteConfigModule::workingThreads();
     if (live == 0 && fetches == 0) {
       RequestModule::releaseGlobalNetworking();
     }
@@ -1608,27 +1522,35 @@ DeviceIdType Countly::getDeviceIDType() {
 
 /* Change device ID with merge after SDK has been initialized.*/
 void Countly::_changeDeviceIdWithMerge(const std::string &value) {
-  std::lock_guard<std::mutex> lk(*mutex);
-  log(LogLevel::DEBUG, "[Countly] _changeDeviceIdWithMerge, deviceId = [" + value + "]");
+  bool merge_waits = false;
+  {
+    std::lock_guard<std::mutex> lk(*mutex);
+    log(LogLevel::DEBUG, "[Countly] _changeDeviceIdWithMerge, deviceId = [" + value + "]");
 
-  session_params["old_device_id"] = session_params["device_id"];
-  session_params["device_id"] = value;
-  configuration->deviceId = value;
-  configuration->deviceIdType = DeviceIdType::DEVELOPER_SUPPLIED;
-  storeDeviceId();
-  clearRemoteConfigForNewUser();
+    session_params["old_device_id"] = session_params["device_id"];
+    session_params["device_id"] = value;
+    configuration->deviceId = value;
+    configuration->deviceIdType = DeviceIdType::DEVELOPER_SUPPLIED;
+    storeDeviceId();
+    remote_config_module->forgetUser();
 
-  const std::chrono::system_clock::time_point now = Countly::getTimestamp();
-  const auto timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch());
-  std::map<std::string, std::string> data = {
-      {"app_key", session_params["app_key"].get<std::string>()},
-      {"device_id", session_params["device_id"].get<std::string>()},
-      {"old_device_id", session_params["old_device_id"].get<std::string>()},
-      {"timestamp", std::to_string(timestamp.count())},
-  };
-  requestModule->addRequestToQueue(data);
+    const std::chrono::system_clock::time_point now = Countly::getTimestamp();
+    const auto timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch());
+    std::map<std::string, std::string> data = {
+        {"app_key", session_params["app_key"].get<std::string>()},
+        {"device_id", session_params["device_id"].get<std::string>()},
+        {"old_device_id", session_params["old_device_id"].get<std::string>()},
+        {"timestamp", std::to_string(timestamp.count())},
+    };
+    requestModule->addRequestToQueue(data);
+    merge_waits = consent_module->isUndecided() || requestModule->isMergeQueued();
 
-  session_params.erase("old_device_id");
+    session_params.erase("old_device_id");
+  }
+  if (!merge_waits) {
+    // while the server has tracking off no merge request is queued, so nothing has to wait for it
+    onMergeDelivered();
+  }
 }
 
 /* Change device ID without merge after SDK has been initialized. Running views, events and user details that are still waiting are sent for the old device ID first, then all consent is removed without telling the server and the breadcrumbs are cleared. What was recorded for an undecided user is deleted instead.*/
@@ -1676,11 +1598,11 @@ void Countly::_changeDeviceIdWithoutMerge(const std::string &value) {
     previous_event_id.clear();
     views_module->forgetViews();
     crash_module->forgetBreadcrumbs();
+    remote_config_module->forgetUser();
   }
   if (undecided) {
     sendNativeCrashDumps(false, consent_module->visit());
   }
-  clearRemoteConfigForNewUser();
 
   // start a new session for new user
   if (isAutomaticSessionTracking()) {
@@ -1785,12 +1707,8 @@ void Countly::changeAppKey(const std::string &appKey) {
     }
     configuration->appKey = appKey;
     session_params["app_key"] = appKey;
-    // In the same section, so that a fetch built with the new key always finds that key in the store
-    std::lock_guard<std::mutex> store_lock(remote_config_store->mutex);
-    remote_config_store->app_key = appKey;
-    remote_config_store->values = nlohmann::json::object();
-    remote_config_store->fetch_running.store(false);
-    remote_config_store->has_pending = false;
+    // In the same section, so that a download built with the new key is always one for the new app
+    remote_config_module->forgetApp();
   }
   if (sessionWasRunning) {
     views_module->resetFirstView();
@@ -1818,13 +1736,20 @@ void Countly::flushQueues() {
     return;
   }
 
-  std::lock_guard<std::mutex> lk(*mutex);
-  log(LogLevel::INFO, "[Countly] flushQueues, Clearing the request queue and the event queue.");
-  requestModule->clearRequestQueue();
-  if (use_sqlite_storage) {
-    clearPersistentEQ();
+  bool merge_removed = false;
+  {
+    std::lock_guard<std::mutex> lk(*mutex);
+    log(LogLevel::INFO, "[Countly] flushQueues, Clearing the request queue and the event queue.");
+    merge_removed = requestModule->isMergeQueued();
+    requestModule->clearRequestQueue();
+    if (use_sqlite_storage) {
+      clearPersistentEQ();
+    }
+    event_queue.clear();
   }
-  event_queue.clear();
+  if (merge_removed) {
+    onMergeDelivered();
+  }
 }
 
 void Countly::replaceAllAppKeysInQueueWithCurrentAppKey() {
@@ -1944,10 +1869,6 @@ void Countly::start(const std::string &app_key, const std::string &host, int por
   configuration->serverPath = server_path;
 
   session_params["app_key"] = app_key;
-  {
-    std::lock_guard<std::mutex> store_lock(remote_config_store->mutex);
-    remote_config_store->app_key = app_key;
-  }
 
   if (use_sqlite_storage) {
     storageModule.reset(new StorageModuleDB(configuration, logger));
@@ -1987,6 +1908,7 @@ void Countly::start(const std::string &app_key, const std::string &host, int por
   // what follows for an undecided user runs with the decision, also when it comes while start() still runs
   const bool undecided = consent_module->isUndecided();
 
+  remote_config_module->start(requestModule, requestBuilder, storageModule, configurationModule);
   is_sdk_initialized = true; // after this point SDK is initialized.
 
   lk.unlock();
@@ -2053,87 +1975,9 @@ void Countly::startOnCloud(const std::string &app_key) {
   this->start(app_key, "https://cloud.count.ly", 443);
 }
 
-bool Countly::startRemoteConfigFetch(const std::map<std::string, std::string> &data, bool merge, const char *caller, bool queueIfRunning) {
-  // Checked here rather than on the fetch thread: see RemoteConfigFetch on why it
-  // must not hold the configuration module.
-  if (configurationModule->isNetworkingEnabled() == false) {
-    log(LogLevel::DEBUG, std::string("[Countly] ") + caller + ", the SDK behavior settings turned networking off, so remote config is not downloaded.");
-    return false;
-  }
-
-  std::string app_key;
-  {
-    std::lock_guard<std::mutex> lk(remote_config_store->mutex);
-    if (remote_config_store->fetch_running.load()) {
-      if (queueIfRunning) {
-        remote_config_store->has_pending = true;
-        remote_config_store->pending_data = data;
-        remote_config_store->pending_merge = merge;
-        log(LogLevel::DEBUG, std::string("[Countly] ") + caller + ", a remote config fetch is in flight; this one follows it.");
-        return true;
-      }
-      log(LogLevel::WARNING, std::string("[Countly] ") + caller + ", a remote config fetch is already in flight; ignoring this call.");
-      return false;
-    }
-    remote_config_store->fetch_running.store(true);
-    // taken with the flag, so that the fetch owns the flag exactly while its app key is the current one
-    app_key = remote_config_store->app_key;
-  }
-
-  std::shared_ptr<RemoteConfigFetch> fetch(new RemoteConfigFetch());
-  fetch->requestModule = requestModule;
-  fetch->requestBuilder = requestBuilder;
-  fetch->logger = logger;
-  fetch->store = remote_config_store;
-  fetch->data = data;
-  fetch->merge = merge;
-  fetch->app_key = app_key;
-
-  inflight_remote_config_fetches.fetch_add(1);
-  try {
-    // Detached on purpose: nothing may wait for an HTTP round trip, least of all
-    // ~Countly. The body holds `fetch` and therefore everything it touches.
-    std::thread(runRemoteConfigFetch, fetch).detach();
-  } catch (const std::system_error &e) {
-    inflight_remote_config_fetches.fetch_sub(1);
-    {
-      std::lock_guard<std::mutex> lk(remote_config_store->mutex);
-      remote_config_store->fetch_running.store(false);
-    }
-    log(LogLevel::ERROR, std::string("[Countly] ") + caller + ", could not create remote config thread: " + e.what());
-    return false;
-  }
-  return true;
-}
-
-std::map<std::string, std::string> Countly::remoteConfigRequest() {
-  std::map<std::string, std::string> data = {{"method", "rc"}};
-  if (hasConsent(consent::METRICS)) {
-    data["metrics"] = deviceMetrics().dump();
-  }
-  if (configuration->enrollABOnRCDownload) {
-    data["oi"] = "1";
-  }
-  return data;
-}
-
 void Countly::downloadRemoteConfigAutomatically() {
   remote_config_held_back = false;
-  bool automatic = false;
-  {
-    std::lock_guard<std::mutex> lk(*mutex);
-    automatic = remote_config_enabled;
-  }
-  if (!automatic || !hasConsent(consent::REMOTE_CONFIG)) {
-    return;
-  }
-  startRemoteConfigFetch(remoteConfigRequest(), false, "downloadRemoteConfigAutomatically", true);
-}
-
-void Countly::clearRemoteConfigForNewUser() {
-  std::lock_guard<std::mutex> lk(remote_config_store->mutex);
-  remote_config_store->values = nlohmann::json::object();
-  remote_config_store->user_generation++;
+  remote_config_module->downloadAutomatically();
 }
 
 void Countly::stop() {
@@ -2143,6 +1987,7 @@ void Countly::stop() {
   // joins belong in ~Countly, which is where the lifetime problem they solve
   // actually arises.
   stopping = true;
+  remote_config_module->close();
   updateNativeCrashHandler();
   if (is_sdk_initialized && !is_being_disposed) {
     // queued while the update loop still runs, so that its last pass can send them
@@ -3341,9 +3186,16 @@ void Countly::saveHealthCheckOnTimer() {
   }
 }
 
-void Countly::enableRemoteConfig() {
+void Countly::enableRemoteConfig() { remote_config_module->enableAutomaticDownloads(); }
+
+void Countly::enableRemoteConfigValueCaching() {
+  if (is_sdk_initialized) {
+    log(LogLevel::WARNING, "[Countly] enableRemoteConfigValueCaching, This method can't be called after SDK initialization. Returning.");
+    return;
+  }
+
   std::lock_guard<std::mutex> lk(*mutex);
-  remote_config_enabled = true;
+  configuration->remoteConfigValueCaching = true;
 }
 
 void Countly::enrollABOnRCDownload() {
@@ -3356,93 +3208,13 @@ void Countly::enrollABOnRCDownload() {
   configuration->enrollABOnRCDownload = true;
 }
 
-void Countly::updateRemoteConfig() {
-  if (!is_sdk_initialized) {
-    log(LogLevel::WARNING, "[Countly] updateRemoteConfig, SDK is not initialized.");
-    logger->recordLogCode("w101");
-    return;
-  }
-  if (!hasConsent(consent::REMOTE_CONFIG)) {
-    log(LogLevel::DEBUG, "[Countly] updateRemoteConfig, the 'remote-config' consent is not given, nothing is downloaded.");
-    return;
-  }
+void Countly::updateRemoteConfig() { remote_config_module->downloadAllKeys(); }
 
-  // Asynchronous and detached: neither this call nor destruction waits for it.
-  // Replaces the stored values wholesale, since this fetches all of them.
-  startRemoteConfigFetch(remoteConfigRequest(), false, "updateRemoteConfig");
-}
+nlohmann::json Countly::getRemoteConfigValue(const std::string &key) { return remote_config_module->getValue(key).value; }
 
-nlohmann::json Countly::getRemoteConfigValue(const std::string &key) {
-  // The store's own mutex, not the instance mutex: the fetch that writes these
-  // values may outlive the instance, so the two cannot share a lock.
-  std::lock_guard<std::mutex> lk(remote_config_store->mutex);
-  nlohmann::json value = remote_config_store->values[key];
-  return value;
-}
+void Countly::updateRemoteConfigFor(std::string *keys, size_t key_count) { remote_config_module->downloadSpecificKeys(keys == nullptr ? std::vector<std::string>() : std::vector<std::string>(keys, keys + key_count)); }
 
-void Countly::updateRemoteConfigFor(std::string *keys, size_t key_count) {
-  if (!is_sdk_initialized) {
-    log(LogLevel::WARNING, "[Countly] updateRemoteConfigFor, SDK is not initialized.");
-    logger->recordLogCode("w101");
-    return;
-  }
-  if (!hasConsent(consent::REMOTE_CONFIG)) {
-    log(LogLevel::DEBUG, "[Countly] updateRemoteConfigFor, the 'remote-config' consent is not given, nothing is downloaded.");
-    return;
-  }
-  std::map<std::string, std::string> data = remoteConfigRequest();
-  nlohmann::json keys_json = nlohmann::json::array();
-  for (size_t key_index = 0; keys != nullptr && key_index < key_count; key_index++) {
-    if (keys[key_index].empty()) {
-      log(LogLevel::WARNING, "[Countly] updateRemoteConfigFor, An empty key is ignored.");
-      logger->recordLogCode("w700");
-      continue;
-    }
-    keys_json.push_back(keys[key_index]);
-  }
-  if (keys_json.empty()) {
-    // without a valid key this is a download of every value
-    startRemoteConfigFetch(data, false, "updateRemoteConfigFor");
-    return;
-  }
-  data["keys"] = keys_json.dump();
-
-  // Asynchronous and detached: neither this call nor destruction waits for it.
-  // Merges into the stored values, since this fetches only some of them.
-  startRemoteConfigFetch(data, true, "updateRemoteConfigFor");
-}
-
-void Countly::updateRemoteConfigExcept(std::string *keys, size_t key_count) {
-  if (!is_sdk_initialized) {
-    log(LogLevel::WARNING, "[Countly] updateRemoteConfigExcept, SDK is not initialized.");
-    logger->recordLogCode("w101");
-    return;
-  }
-  if (!hasConsent(consent::REMOTE_CONFIG)) {
-    log(LogLevel::DEBUG, "[Countly] updateRemoteConfigExcept, the 'remote-config' consent is not given, nothing is downloaded.");
-    return;
-  }
-  std::map<std::string, std::string> data = remoteConfigRequest();
-  nlohmann::json keys_json = nlohmann::json::array();
-  for (size_t key_index = 0; keys != nullptr && key_index < key_count; key_index++) {
-    if (keys[key_index].empty()) {
-      log(LogLevel::WARNING, "[Countly] updateRemoteConfigExcept, An empty key is ignored.");
-      logger->recordLogCode("w700");
-      continue;
-    }
-    keys_json.push_back(keys[key_index]);
-  }
-  if (keys_json.empty()) {
-    // without a valid key this is a download of every value
-    startRemoteConfigFetch(data, false, "updateRemoteConfigExcept");
-    return;
-  }
-  data["omit_keys"] = keys_json.dump();
-
-  // Asynchronous and detached: neither this call nor destruction waits for it.
-  // Merges into the stored values, since this fetches only some of them.
-  startRemoteConfigFetch(data, true, "updateRemoteConfigExcept");
-}
+void Countly::updateRemoteConfigExcept(std::string *keys, size_t key_count) { remote_config_module->downloadOmittingKeys(keys == nullptr ? std::vector<std::string>() : std::vector<std::string>(keys, keys + key_count)); }
 
 void Countly::setRequiresConsent(bool required) {
   if (is_sdk_initialized) {

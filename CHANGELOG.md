@@ -8,11 +8,15 @@
 - ! Minor breaking change ! `disableSDKBehaviorSettingsUpdates()` now stops every SDK behavior settings request, also the one at `start()`.
 - ! Minor breaking change ! `beginSession`, `updateSession` and `endSession` now work only with `enableManualSessionControl()`.
 - ! Minor breaking change ! Remote config downloads no longer enroll the user in A/B tests; call `enrollABOnRCDownload()` before `start()` to keep that. With `enableRemoteConfig()`, values are now downloaded at `start()` instead of at every session start.
+- ! Minor breaking change ! SQLite builds now keep remote config values between starts, so `getRemoteConfigValue` can return the values of the last run until a new download arrives.
 - ! Minor breaking change ! Config values below their minimum, such as a queue size of 0, are now ignored with a warning instead of raised.
 - ! Minor breaking change ! `setLocation` now ignores invalid values, such as a lower case country code, with a warning.
 - ! Minor breaking change ! Objects in the segmentation of events are now removed with a warning, as the dashboard cannot show them.
 - ! Minor breaking change ! The SDK no longer needs or links OpenSSL. An app that got OpenSSL only through the SDK must now find and link it itself. This includes an app that links a static libcurl built with OpenSSL.
 
+- Added `remoteConfig()` with callbacks for remote config downloads, and with `getValues`, `getValue` and `clearAll` for the stored values.
+- Added A/B test calls to `remoteConfig()`: `enrollIntoABTestsForKeys`, `exitABTestsForKeys`, `getValueAndEnroll`, `getAllValuesAndEnroll`, and `testing...` calls to try out variants.
+- Added `enableRemoteConfigValueCaching()` to keep the remote config values of the previous user until the next download.
 - Added user consent. With `setRequiresConsent(true)`, a feature works only after its consent is given with `setConsentEnabled`, `giveConsent`, `giveConsentAll` or `setConsent`.
 - Added `enableTempConsentMode()` to record in memory until the user gives or removes the consent for all features.
 - Added the health check feature. The SDK now sends a health check request once after `start()`; `disableHealthCheck()` turns it off.
@@ -42,9 +46,10 @@
 - Added gradual trimming of a request queue over its size limit; `disableGradualRequestCleaner()` turns it off.
 - Added `crash().clearBreadcrumbs()`, `views().stopAllViews()`, and segmentation for `closeViewWithName` and `closeViewWithID`.
 - Added `disableLocation()`. A location given with `setLocation` before `start()` is now used from `start()` on.
-- Added `status_code` and `body` to `HTTPResponse`, which a custom HTTP client can fill for the health check.
+- Added `status_code` and `body` to `HTTPResponse`, which a custom HTTP client can fill for the health check and the results of remote config downloads.
 
 - Mitigated an issue where events and views recorded in the same millisecond had the same time, so the server could not know their order.
+- Mitigated an issue where a remote config download was ignored while another one was running.
 - Mitigated an issue where `start()` without a device ID threw an exception, and `views()` or `crash()` before `start()` crashed the app.
 - Mitigated an issue where a log callback that threw an exception broke SDK calls or ended the app.
 - Mitigated an issue where no request reached a server URL with a port or a path, such as `https://example.com:8443`.

@@ -120,6 +120,7 @@ cly::Countly::enableCrashReporting method void () public
 cly::Countly::enableImmediateRequestOnStop method void () public
 cly::Countly::enableManualSessionControl method void () public
 cly::Countly::enableRemoteConfig method void () public
+cly::Countly::enableRemoteConfigValueCaching method void () public
 cly::Countly::enableRequestCompression method void () public
 cly::Countly::enableTempConsentMode method void () public
 cly::Countly::endSession method bool () public
@@ -142,6 +143,7 @@ cly::Countly::multiplyCustomUserDetail method void (const std::string &, double)
 cly::Countly::operator= method Countly &(Countly &&) public
 cly::Countly::operator= method void (const Countly &) public
 cly::Countly::recordMetrics method void (const std::map<std::string, std::string> &) public
+cly::Countly::remoteConfig method cly::RemoteConfigModule &() const public
 cly::Countly::removeConsent method void (const std::vector<std::string> &) public
 cly::Countly::removeConsentAll method void () public
 cly::Countly::removeDifferentAppKeysFromQueue method void () public
@@ -229,6 +231,7 @@ cly::CountlyConfiguration::maxValueSize field unsigned int public
 cly::CountlyConfiguration::maxValueSizePicture field unsigned int public
 cly::CountlyConfiguration::metrics field nlohmann::json public
 cly::CountlyConfiguration::port field unsigned int public
+cly::CountlyConfiguration::remoteConfigValueCaching field bool public
 cly::CountlyConfiguration::requestCompressionEnabled field bool public
 cly::CountlyConfiguration::requestDropAgeHours field unsigned int public
 cly::CountlyConfiguration::requestQueueThreshold field unsigned int public
@@ -295,6 +298,12 @@ cly::Event::serialize method std::string () const public
 cly::Event::setTimestamp method void () public
 cly::Event::startTimer method void () public
 cly::Event::stopTimer method void () public
+cly::ExperimentInformation struct public
+cly::ExperimentInformation::currentVariant field std::string public
+cly::ExperimentInformation::experimentDescription field std::string public
+cly::ExperimentInformation::experimentID field std::string public
+cly::ExperimentInformation::experimentName field std::string public
+cly::ExperimentInformation::variants field std::map<std::string, std::map<std::string, nlohmann::json>> public
 cly::FilterList struct public
 cly::FilterList::filterList field T public
 cly::FilterList::isWhitelist field bool public
@@ -341,15 +350,31 @@ cly::LoggerModule::recordUsage method void (const std::string &, const std::stri
 cly::LoggerModule::setHealthCheck method void (std::shared_ptr<HealthCheckModule>) public
 cly::LoggerModule::setLogger method void (LoggerFunction) public
 cly::LoggerModule::~LoggerModule destructor void () public
-cly::RemoteConfigStore struct public
-cly::RemoteConfigStore::app_key field std::string public
-cly::RemoteConfigStore::fetch_running field std::atomic<bool> public
-cly::RemoteConfigStore::has_pending field bool public
-cly::RemoteConfigStore::mutex field std::mutex public
-cly::RemoteConfigStore::pending_data field std::map<std::string, std::string> public
-cly::RemoteConfigStore::pending_merge field bool public
-cly::RemoteConfigStore::user_generation field unsigned long long public
-cly::RemoteConfigStore::values field nlohmann::json public
+cly::RCData struct public
+cly::RCData::isCurrentUsersData field bool public
+cly::RCData::value field nlohmann::json public
+cly::RCDownloadCallback alias std::function<void (RequestResult, const std::string &, bool, const std::map<std::string, RCData> &)> public
+cly::RCVariantCallback alias std::function<void (RequestResult, const std::string &)> public
+cly::RemoteConfigModule class public
+cly::RemoteConfigModule::clearAll method void () public
+cly::RemoteConfigModule::downloadAllKeys method void (const RCDownloadCallback &) public
+cly::RemoteConfigModule::downloadOmittingKeys method void (const std::vector<std::string> &, const RCDownloadCallback &) public
+cly::RemoteConfigModule::downloadSpecificKeys method void (const std::vector<std::string> &, const RCDownloadCallback &) public
+cly::RemoteConfigModule::enrollIntoABTestsForKeys method void (const std::vector<std::string> &) public
+cly::RemoteConfigModule::exitABTestsForKeys method void (const std::vector<std::string> &) public
+cly::RemoteConfigModule::getAllValuesAndEnroll method std::map<std::string, RCData> () public
+cly::RemoteConfigModule::getValue method RCData (const std::string &) public
+cly::RemoteConfigModule::getValueAndEnroll method RCData (const std::string &) public
+cly::RemoteConfigModule::getValues method std::map<std::string, RCData> () public
+cly::RemoteConfigModule::registerDownloadCallback method unsigned long long (RCDownloadCallback) public
+cly::RemoteConfigModule::removeDownloadCallback method void (unsigned long long) public
+cly::RemoteConfigModule::testingDownloadExperimentInformation method void (const RCVariantCallback &) public
+cly::RemoteConfigModule::testingDownloadVariantInformation method void (const RCVariantCallback &) public
+cly::RemoteConfigModule::testingEnrollIntoVariant method void (const std::string &, const std::string &, const RCVariantCallback &) public
+cly::RemoteConfigModule::testingGetAllExperimentInfo method std::map<std::string, ExperimentInformation> () public
+cly::RemoteConfigModule::testingGetAllVariants method std::map<std::string, std::vector<std::string>> () public
+cly::RemoteConfigModule::testingGetVariantsForKey method std::vector<std::string> (const std::string &) public
+cly::RemoteConfigModule::~RemoteConfigModule destructor void () public
 cly::RequestBuilder class public
 cly::RequestBuilder::RequestBuilder constructor void (std::shared_ptr<CountlyConfiguration>, std::shared_ptr<LoggerModule>) public
 cly::RequestBuilder::buildFetchRequest method std::string (const std::map<std::string, std::string> &) public
@@ -362,6 +387,7 @@ cly::RequestModule class public
 cly::RequestModule::RQSize method long long () public
 cly::RequestModule::RequestModule constructor void (std::shared_ptr<CountlyConfiguration>, std::shared_ptr<LoggerModule>, std::shared_ptr<RequestBuilder>, std::shared_ptr<StorageModuleBase>) public
 cly::RequestModule::addRequestToQueue method void (const std::map<std::string, std::string> &) public
+cly::RequestModule::addRequestToQueue method void (const std::map<std::string, std::string> &, const std::string &) public
 cly::RequestModule::addRequestToQueue method void (const std::map<std::string, std::string> &, std::chrono::system_clock::time_point) public
 cly::RequestModule::clearRequestQueue method void () public
 cly::RequestModule::currentServer method std::string () public
@@ -377,6 +403,10 @@ cly::RequestModule::setConfigurationProvider method void (std::weak_ptr<Configur
 cly::RequestModule::setOnMergeDelivered method void (std::function<void ()>) public
 cly::RequestModule::setServerUrl method void (const std::string &, unsigned int, const std::string &) public
 cly::RequestModule::~RequestModule destructor void () public
+cly::RequestResult enum public
+cly::RequestResult::NETWORK_ISSUE enumerator public
+cly::RequestResult::OTHER_ERROR enumerator public
+cly::RequestResult::SUCCESS enumerator public
 cly::SDKLimits struct public
 cly::SDKLimits::maxBreadcrumbCount field unsigned int public
 cly::SDKLimits::maxKeyLength field unsigned int public
@@ -402,11 +432,13 @@ cly::StorageModuleBase::_is_initialized field bool protected
 cly::StorageModuleBase::_logger field std::shared_ptr<LoggerModule> protected
 cly::StorageModuleBase::getDeviceIdState method std::string () virtual public
 cly::StorageModuleBase::getHealthCheckState method std::string () virtual public
+cly::StorageModuleBase::getRemoteConfigValues method std::string () virtual public
 cly::StorageModuleBase::getSDKBehaviorSettings method std::string () virtual pure public
 cly::StorageModuleBase::init method void () virtual pure public
 cly::StorageModuleBase::isInitialized method bool () public
 cly::StorageModuleBase::storeDeviceIdState method void (const std::string &) virtual public
 cly::StorageModuleBase::storeHealthCheckState method void (const std::string &) virtual public
+cly::StorageModuleBase::storeRemoteConfigValues method void (const std::string &) virtual public
 cly::StorageModuleBase::storeSDKBehaviorSettings method void (const std::string &) virtual pure public
 cly::StorageModuleBase::~StorageModuleBase destructor void () noexcept virtual public
 cly::ViewsModule class public

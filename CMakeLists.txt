@@ -48,7 +48,7 @@ set(COUNTLY_PUBLIC_HEADERS
   ${CMAKE_CURRENT_SOURCE_DIR}/include/countly/event.hpp
   ${CMAKE_CURRENT_SOURCE_DIR}/include/countly/logger_module.hpp
   ${CMAKE_CURRENT_SOURCE_DIR}/include/countly/health_check_module.hpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/include/countly/remote_config_store.hpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/include/countly/remote_config_module.hpp
   ${CMAKE_CURRENT_SOURCE_DIR}/include/countly/request_builder.hpp
   ${CMAKE_CURRENT_SOURCE_DIR}/include/countly/request_module.hpp
   ${CMAKE_CURRENT_SOURCE_DIR}/include/countly/storage_module_base.hpp
@@ -70,7 +70,8 @@ add_library(countly
   ${CMAKE_CURRENT_SOURCE_DIR}/src/consent_module.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/health_check_module.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/native_crash.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/src/platform_info.cpp)
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/platform_info.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/remote_config_module.cpp)
 add_library(countly::countly ALIAS countly)
 
 target_include_directories(countly
