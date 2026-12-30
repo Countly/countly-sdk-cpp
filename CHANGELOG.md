@@ -51,6 +51,7 @@
 - Mitigated an issue where an answer that did not come from Countly, such as a proxy's HTML page, counted as delivered, so the request was lost.
 - Mitigated an issue where a large request failed on a slow connection at every attempt and held back the requests behind it.
 - Mitigated an issue where `stop()` left the session open and did not send the waiting events.
+- Mitigated an issue where an event recorded on another thread during a device ID change without merge was sent for the new user.
 - Mitigated an issue where, while SDK behavior settings turned session tracking off, setting user details or changing the device ID blocked for 15 seconds and deleted the waiting events.
 - Mitigated an issue where a setting removed from SDK behavior settings stayed in use until the next start.
 - Mitigated an issue where segmentation filters in SDK behavior settings removed the names of views, so the views were missing from the dashboard.

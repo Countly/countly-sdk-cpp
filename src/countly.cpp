@@ -1662,7 +1662,7 @@ void Countly::_changeDeviceIdWithoutMerge(const std::string &value) {
     std::lock_guard<std::mutex> lk(*mutex);
     if (undecided) {
       forgetUndecidedUser();
-    } else if (configuration->tempConsentMode && consent_module->isRequired()) {
+    } else {
       // what another thread recorded since the events were moved above still belongs to the old user
       queueWaitingEvents();
     }

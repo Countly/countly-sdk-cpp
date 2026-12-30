@@ -1,5 +1,7 @@
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <set>
@@ -232,6 +234,21 @@ bool waitForHealthCheck() {
 }
 
 const std::map<std::string, std::string> CRASH_METRICS = {{"_os", "Windows"}, {"_app_version", "2.4.1"}};
+
+// The log line at which interruptingLog runs the interruption, null while it waits for none
+std::atomic<const char *> interrupt_at{nullptr};
+std::function<void()> interruption;
+
+/**
+ * Stands in for another thread of the app that gets its turn in the middle of a call: at the log line it waits for, which
+ * the SDK writes without holding a mutex, it runs the interruption once and waits for its end.
+ */
+void interruptingLog(LogLevel, const std::string &message) {
+  const char *line = interrupt_at.load();
+  if (line != nullptr && message.find(line) != std::string::npos && interrupt_at.exchange(nullptr) != nullptr) {
+    std::thread(interruption).join();
+  }
+}
 } // namespace
 
 TEST_CASE("consent: required with nothing given, only the consent state and a location erase are sent") {
@@ -507,6 +524,40 @@ TEST_CASE("consent: a device ID change without merge removes all consent without
   CHECK(consentOf(requests[0]) == stateWith({"sessions"}));
   CHECK(valueOf(requests[1], "begin_session") == "1");
   CHECK(valueOf(requests[1], "device_id") == "new-user");
+  clearSDK();
+}
+
+TEST_CASE("an event that another thread records during a device ID change without merge stays with the previous user") {
+  Countly &countly = freshInstance();
+  countly.setLogger(interruptingLog);
+  interruption = [&countly] { countly.addEvent(Event("in_between", 1)); };
+  const char *line = nullptr;
+
+  SUBCASE("while consent is required") {
+    countly.setRequiresConsent(true);
+    countly.setConsentEnabled({cly::consent::EVENTS});
+    line = "runConsentChange, removing consent";
+  }
+  SUBCASE("while no consent is required") {
+    countly.enableManualSessionControl();
+    line = "packEvents, EQ empty";
+  }
+  start(countly);
+  takeRequests(countly);
+  interrupt_at = line;
+  countly.setDeviceID("new-user", false);
+  CHECK(interrupt_at.load() == nullptr);
+  countly.flushEvents();
+
+  const std::vector<HTTPCall> requests = takeRequests(countly);
+  const std::vector<json> events = eventsIn(requests);
+  REQUIRE(events.size() == 1);
+  CHECK(events[0]["key"] == "in_between");
+  for (const HTTPCall &call : requests) {
+    if (has(call, "events")) {
+      CHECK(valueOf(call, "device_id") == COUNTLY_TEST_DEVICE_ID);
+    }
+  }
   clearSDK();
 }
 
