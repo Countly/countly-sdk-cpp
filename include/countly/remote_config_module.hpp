@@ -287,8 +287,8 @@ private:
    * Starts a download, or lets it follow the ones that are waiting.
    *
    * @param caller: the method name for the log
-   * @param keysParameter: the request parameter that takes the keys, null for a download of all values
-   * @param keys: the keys the app gave
+   * @param keysParameter: the request parameter that takes the keys
+   * @param keys: the keys the app gave, none for a download of all values
    * @param callback: gets the result
    */
   void download(const char *caller, const char *keysParameter, const std::vector<std::string> &keys, const RCDownloadCallback &callback);

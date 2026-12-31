@@ -633,7 +633,7 @@ void RemoteConfigModule::download(const char *caller, const char *keysParameter,
   State::add(state, std::move(request), std::move(callbacks));
 }
 
-void RemoteConfigModule::downloadAllKeys(const RCDownloadCallback &callback) { download("downloadAllKeys", nullptr, {}, callback); }
+void RemoteConfigModule::downloadAllKeys(const RCDownloadCallback &callback) { download("downloadAllKeys", "keys", {}, callback); }
 
 void RemoteConfigModule::downloadSpecificKeys(const std::vector<std::string> &keysToInclude, const RCDownloadCallback &callback) { download("downloadSpecificKeys", "keys", keysToInclude, callback); }
 
