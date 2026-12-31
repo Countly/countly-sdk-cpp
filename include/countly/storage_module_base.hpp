@@ -148,6 +148,18 @@ public:
    * @return the device ID and its type as JSON text, empty when none are stored
    */
   virtual std::string getDeviceIdState() { return std::string(); }
+
+  /**
+   * Store the remote config values, for a later start.
+   * @param values: the values with the app key and the device ID they are for as JSON text, empty to delete them
+   */
+  virtual void storeRemoteConfigValues(const std::string &values) { (void)values; }
+
+  /**
+   * Read the stored remote config values.
+   * @return the values as JSON text, empty when none are stored
+   */
+  virtual std::string getRemoteConfigValues() { return std::string(); }
 };
 
 } // namespace cly

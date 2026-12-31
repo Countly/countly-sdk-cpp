@@ -12,6 +12,18 @@ private:
   bool createSchema(const char tableName[], const char keyColumnName[], const char dataColumnName[]);
   void vacuumDatabase();
 
+  /**
+   * Writes the text of a table that holds one text.
+   * @param caller: the method name for the log
+   */
+  void storeState(const char *caller, const std::string &table, const std::string &state);
+
+  /**
+   * Reads the text of a table that holds one text, empty when there is none.
+   * @param caller: the method name for the log
+   */
+  std::string readState(const char *caller, const std::string &table);
+
 public:
   StorageModuleDB(std::shared_ptr<CountlyConfiguration> config, std::shared_ptr<LoggerModule> logger);
   ~StorageModuleDB();
@@ -33,6 +45,8 @@ public:
   std::string getHealthCheckState() override;
   void storeDeviceIdState(const std::string &state) override;
   std::string getDeviceIdState() override;
+  void storeRemoteConfigValues(const std::string &values) override;
+  std::string getRemoteConfigValues() override;
 };
 } // namespace cly
 #endif

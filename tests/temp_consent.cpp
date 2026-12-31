@@ -2369,7 +2369,7 @@ TEST_CASE("temp consent: a remote config download that the previous user started
   CHECK(words(run.sent()) == Words{"consent given", "end"});
   CHECK(words(run.direct(1)) == Words{"remote config"});
   server.release();
-  CHECK(listener.waitFor("runRemoteConfigFetch, the remote config download failed"));
+  CHECK(listener.waitFor("The request [rc] was not successful"));
   CHECK(run.left() == NOTHING);
 
   run.sdk.giveConsentAll();

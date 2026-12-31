@@ -60,6 +60,11 @@ public:
   void addRequestToQueue(const std::map<std::string, std::string> &data, std::chrono::system_clock::time_point when);
 
   /**
+   * Queues a request for the given endpoint, such as "/o/sdk". The other overloads queue requests for "/i".
+   */
+  void addRequestToQueue(const std::map<std::string, std::string> &data, const std::string &endpoint);
+
+  /**
    * Clears the request queue. A request that processQueue() is sending meanwhile is not removed again once it is
    * delivered. The caller holds the mutex it passes to processQueue().
    */
